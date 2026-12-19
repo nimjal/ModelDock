@@ -13,13 +13,10 @@
  * decision about which model, which key or which tools may run is made here.
  */
 
-import type { AssistantContent, JSONValue, ModelMessage, ToolResultPart, UserContent } from "ai";
+import type { AssistantContent, ModelMessage, UserContent } from "ai";
 
 import { HttpError } from "../errors.js";
-import type { DeclaredTool, GatewayRequest } from "./run.js";
-
-/** The SDK spells this inline on `ToolResultPart`; naming it keeps the code short. */
-type ToolResultOutput = ToolResultPart["output"];
+import { jsonOrText, type DeclaredTool, type GatewayRequest } from "./run.js";
 
 /** One message as an OpenAI client sends it. */
 interface OpenAiMessage {
@@ -150,22 +147,6 @@ export function toModelMessages(messages: OpenAiMessage[]): {
   }
 
   return { system: system.length > 0 ? system.join("\n\n") : undefined, messages: out };
-}
-
-/**
- * A tool result as the model should see it.
- *
- * `json` where the text parses and `text` where it does not, because a tool
- * that returned prose should not be handed to the model as a string containing
- * a broken JSON document — and one that returned structured data should not be
- * flattened into a quoted blob.
- */
-function jsonOrText(text: string): ToolResultOutput {
-  try {
-    return { type: "json", value: JSON.parse(text) as JSONValue };
-  } catch {
-    return { type: "text", value: text };
-  }
 }
 
 function toolChoice(choice: OpenAiBody["tool_choice"]): GatewayRequest["toolChoice"] {

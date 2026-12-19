@@ -19,7 +19,7 @@ import { imageTools } from "../src/server/images/tools.js";
 import type { Connection } from "../src/server/db/schema.js";
 
 /** A key variable that is actually set, the way a working connection has one. */
-const KEY_ENV = "MODELDOCK_TEST_IMAGE_KEY";
+const KEY_ENV = "TEST_IMAGE_KEY";
 process.env[KEY_ENV] = "test-key";
 
 const connection = (kind: Connection["kind"], extra: Partial<Connection> = {}): Connection =>

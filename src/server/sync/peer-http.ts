@@ -12,8 +12,8 @@
  * left exactly as it is, and pairing gets its own tiny app that serves no UI,
  * reads no configuration, and answers three handlers behind a bearer token.
  *
- * It is also off unless asked for. `modeldock pair --host` or
- * `modeldock serve --sync` starts it; nothing else does.
+ * It is also off unless asked for. `modeldock pair --host` starts it; nothing
+ * else does.
  *
  * **No TLS.** Traffic is plaintext on a local network, authenticated with a
  * bearer token, and message contents are in it. That is stated plainly here and
@@ -25,11 +25,54 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { z } from "zod";
 
 import type { Db } from "../db/index.js";
-import type { Change } from "./changelog.js";
+import { errorResponse } from "../errors.js";
+import { readBody } from "../routes/body.js";
+import { BATCH, type Change } from "./changelog.js";
 import { deviceId, savePeer, type Peer } from "./peers.js";
 import { serveRequest, type Transport } from "./transport.js";
+
+/**
+ * The most this listener will read in one request.
+ *
+ * Generous, because a batch is up to `BATCH` rows and a message row can hold an
+ * inline image — but finite, because the alternative is buffering whatever a
+ * stranger on the network chooses to send.
+ */
+const MAX_BODY_BYTES = 64 * 1024 * 1024;
+
+/** A ULID or anything shaped like one: what a device id and a row id are. */
+const ID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+
+const PAIR_BODY = z.object({
+  invite: z.string().max(256).optional(),
+  deviceId: ID.optional(),
+  label: z.string().max(100).optional(),
+});
+
+const PUSH_BODY = z.object({
+  changes: z
+    .array(
+      z.object({
+        seq: z.number().int().nonnegative(),
+        tbl: z.string().max(64),
+        rowId: ID,
+        at: z.number().finite(),
+        origin: ID,
+        cols: z.record(z.string(), z.unknown()),
+      }),
+    )
+    .max(BATCH)
+    .optional(),
+});
+
+const PULL_BODY = z.object({
+  since: z.number().int().nonnegative().optional(),
+  limit: z.number().int().positive().max(BATCH).optional(),
+});
 
 /** Long enough to walk to the other machine, short enough to be forgotten. */
 const INVITE_MS = 10 * 60 * 1000;
@@ -105,6 +148,20 @@ export function createPeerApp(db: Db) {
   const app = new Hono();
   const server = serveRequest(db);
 
+  // This listener is the one part of ModelDock that faces a network, and the
+  // pairing route answers before anyone has proved anything. So the size of
+  // what it will read is bounded, and every body is checked for shape before a
+  // handler sees it — a malformed batch is a 400 here, not an exception from
+  // somewhere inside the merge.
+  app.onError(errorResponse);
+  app.use(
+    "*",
+    bodyLimit({
+      maxSize: MAX_BODY_BYTES,
+      onError: (c) => c.json({ error: "That request is too large." }, 413),
+    }),
+  );
+
   /**
    * Trade a valid invite for a lasting token.
    *
@@ -113,7 +170,7 @@ export function createPeerApp(db: Db) {
    * the two machines that hold it.
    */
   app.post("/pair", async (c) => {
-    const body = await c.req.json<{ invite?: string; deviceId?: string; label?: string }>();
+    const body = await readBody(c, PAIR_BODY);
 
     if (!invite || Date.now() > invite.expires) {
       clearInvite();
@@ -126,6 +183,12 @@ export function createPeerApp(db: Db) {
 
     if (!body.deviceId)
       return c.json({ error: "The joining device did not identify itself." }, 400);
+
+    // A device claiming to be this one would be filed as a peer of itself, and
+    // its changes would arrive carrying this device's own origin.
+    if (body.deviceId === deviceId()) {
+      return c.json({ error: "A device cannot pair with itself." }, 400);
+    }
 
     // Single use, spent whether or not the rest succeeds.
     clearInvite();
@@ -150,12 +213,12 @@ export function createPeerApp(db: Db) {
   app.use("/pull", authorize);
 
   app.post("/push", async (c) => {
-    const body = await c.req.json<{ changes?: Change[] }>();
-    return c.json(server.push(body.changes ?? []));
+    const body = await readBody(c, PUSH_BODY);
+    return c.json(server.push((body.changes ?? []) as Change[]));
   });
 
   app.post("/pull", async (c) => {
-    const body = await c.req.json<{ since?: number; limit?: number }>();
+    const body = await readBody(c, PULL_BODY);
     return c.json(server.pull(body.since ?? 0, body.limit));
   });
 

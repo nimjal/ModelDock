@@ -19,12 +19,10 @@
  * `message_stop`.
  */
 
-import type { AssistantContent, JSONValue, ModelMessage, ToolResultPart, UserContent } from "ai";
+import type { AssistantContent, ModelMessage, UserContent } from "ai";
 
 import { HttpError } from "../errors.js";
-import type { DeclaredTool, GatewayRequest } from "./run.js";
-
-type ToolResultOutput = ToolResultPart["output"];
+import { jsonOrText, type DeclaredTool, type GatewayRequest } from "./run.js";
 
 interface AnthropicBlock {
   type: string;
@@ -76,14 +74,6 @@ function resultText(content: AnthropicBlock["content"]): string {
     .map((block) => (typeof block.text === "string" ? block.text : ""))
     .filter(Boolean)
     .join("\n");
-}
-
-function jsonOrText(text: string): ToolResultOutput {
-  try {
-    return { type: "json", value: JSON.parse(text) as JSONValue };
-  } catch {
-    return { type: "text", value: text };
-  }
 }
 
 /**

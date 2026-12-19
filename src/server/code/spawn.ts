@@ -20,7 +20,7 @@ import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process"
 const POSIX = process.platform !== "win32";
 
 /** True for a Windows shim that needs an interpreter. */
-export function needsShell(command: string): boolean {
+function needsShell(command: string): boolean {
   return process.platform === "win32" && /\.(cmd|bat)$/i.test(command);
 }
 
@@ -49,6 +49,19 @@ export function quoteForCmd(value: string): string {
  * that has to be right, and CVE-2024-27980 is what happens when it is not.
  */
 export function cmdLineFor(command: string, args: string[]): string[] {
+  // Quoting stops `cmd` splitting a token; it does not stop `cmd` expanding
+  // one. `%NAME%` is substituted inside double quotes, `!NAME!` is too when
+  // delayed expansion is on, and a line break ends the command where it falls.
+  // None of the three can be escaped reliably on a `/c` line, so a token
+  // carrying one is refused rather than passed through looking quoted.
+  for (const token of [command, ...args]) {
+    if (/[%!\r\n]/.test(token)) {
+      throw new Error(
+        "This command cannot be run through cmd.exe safely: an argument or path contains %, ! or a line break.",
+      );
+    }
+  }
+
   const line = [command, ...args].map(quoteForCmd).join(" ");
   return ["/d", "/s", "/c", `"${line}"`];
 }

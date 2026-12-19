@@ -29,8 +29,10 @@ import {
   jsonSchema,
   streamText,
   tool,
+  type JSONValue,
   type LanguageModel,
   type ModelMessage,
+  type ToolResultPart,
   type ToolSet,
 } from "ai";
 
@@ -38,6 +40,7 @@ import type { Connection } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { ConnectionError, resolveModel } from "../providers/registry.js";
 import { resolveGatewayModel, type GatewayCatalog } from "./catalog.js";
+import { guardedDownload } from "../net/download.js";
 
 /** A tool as either protocol describes it, once the spelling is normalised. */
 export interface DeclaredTool {
@@ -58,6 +61,25 @@ export interface GatewayRequest {
   topP?: number;
   stopSequences?: string[];
   signal?: AbortSignal;
+}
+
+/** The SDK spells this inline on `ToolResultPart`; naming it keeps the code short. */
+type ToolResultOutput = ToolResultPart["output"];
+
+/**
+ * A tool result as the model should see it.
+ *
+ * `json` where the text parses and `text` where it does not, because a tool
+ * that returned prose should not be handed to the model as a string containing
+ * a broken JSON document — and one that returned structured data should not be
+ * flattened into a quoted blob.
+ */
+export function jsonOrText(text: string): ToolResultOutput {
+  try {
+    return { type: "json", value: JSON.parse(text) as JSONValue };
+  } catch {
+    return { type: "text", value: text };
+  }
 }
 
 /**
@@ -155,6 +177,7 @@ export function runGateway(connection: Connection, request: GatewayRequest) {
     topP: request.topP,
     stopSequences: request.stopSequences,
     abortSignal: request.signal,
+    experimental_download: guardedDownload,
   });
 }
 

@@ -146,10 +146,6 @@ export const KIND_LIST: KindSpec[] = [
   KINDS.script,
 ];
 
-export function accentFor(kind: string): string {
-  return KINDS[kind as ConnectionKind]?.accent ?? KINDS.openai_compatible.accent;
-}
-
 /**
  * A named service, pre-filled.
  *
@@ -354,7 +350,3 @@ export const PRESETS: ProviderPreset[] = [
     hint: "Any endpoint speaking the OpenAI API — LiteLLM, a proxy, your own server.",
   },
 ];
-
-export function presetFor(id: string): ProviderPreset | undefined {
-  return PRESETS.find((preset) => preset.id === id);
-}

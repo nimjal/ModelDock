@@ -17,9 +17,10 @@
  *   - failures are *returned* as `{ error }`, never thrown, so a bad guess is
  *     something the model can correct rather than the end of the turn.
  *
- * The one rule that is not in `tools.ts`: `.git/` is refused. `inside()` cannot
- * know that rewriting `.git/config` is different from rewriting a source file —
- * both are inside the project — but the difference matters enough to state.
+ * The one rule that is not in `tools.ts`: a handful of directories are refused.
+ * `inside()` cannot know that rewriting `.git/config` is different from
+ * rewriting a source file — both are inside the project — but the difference
+ * matters enough to state. See `PROTECTED` for which, and why each.
  * `.modeldock/ignore` is deliberately not consulted for this; that file lists
  * noise, and using it as a permission boundary would make a listing preference
  * into a security control.
@@ -33,8 +34,21 @@ import { z } from "zod";
 import { inside } from "./boundary.js";
 import { MAX_FILE_BYTES, display, failure, type FileToolContext } from "./tools.js";
 
-/** Refused outright, however the path was spelled. */
-const PROTECTED = new Set([".git"]);
+/**
+ * Refused outright, however the path was spelled.
+ *
+ * `.git` because a hook or a rewritten config runs code the next time anyone
+ * uses the repository. The other three because they are where an agent's own
+ * instructions live: `.modeldock/skills/` is read into the system prompt of
+ * every later conversation in this project, and `.claude/` and `.opencode/`
+ * hold the settings and permissions of the engines ModelDock drives. A model
+ * that can write there can widen what the next session is allowed to do, or
+ * tell it what to think — which is persistence, not editing.
+ *
+ * Lower-cased before comparing, because on a case-insensitive filesystem
+ * `.Git` and `.CLAUDE` are the same directories.
+ */
+const PROTECTED = new Set([".git", ".modeldock", ".claude", ".opencode"]);
 
 /**
  * Whether a path reaches into somewhere no model should be rewriting.
@@ -45,7 +59,7 @@ const PROTECTED = new Set([".git"]);
  */
 function protectedPath(root: string, absolute: string): string | null {
   const segments = relative(root, absolute).split(sep);
-  const hit = segments.find((segment) => PROTECTED.has(segment));
+  const hit = segments.find((segment) => PROTECTED.has(segment.toLowerCase()));
   return hit ?? null;
 }
 

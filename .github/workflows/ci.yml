@@ -39,12 +39,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        # Both LTS lines, which is everything `engines` in package.json
-        # (>=22) puts in scope. The floor is 22 rather than 20 because `ai`,
+        # Every LTS line `engines` in package.json (>=22) puts in scope. The floor is 22 rather than 20 because `ai`,
         # every `@ai-sdk/*` package and `concurrently` declare `node >=22`
         # themselves — supporting 20 would mean claiming a version the
         # dependency tree does not.
-        node: ["22", "24"]
+        node: ["22", "24", "26"]
 
     name: ${{ matrix.os }} · node ${{ matrix.node }}
 
@@ -72,6 +71,11 @@ jobs:
       - run: npm test
 
       - run: npm run build
+
+      # The tests import source, so nothing above runs the bundled file. A
+      # bundler can produce a `dist/cli.js` that dies on start while every
+      # test passes — it has happened — and this is the cheapest catch.
+      - run: npm run smoke
 
       # Coverage is informational, not a merge gate, so it only needs to run
       # once rather than on every cell of the matrix. Ubuntu + Node 22 is the

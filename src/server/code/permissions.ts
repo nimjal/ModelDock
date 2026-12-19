@@ -21,7 +21,11 @@
  * security property, so it has to be checkable without spawning anything.
  */
 
-export type PermissionLevel = "read" | "edit" | "full" | "ask";
+import type { PermissionLevel } from "../../shared/types.js";
+import { AgentError } from "./adapter.js";
+
+/** Declared in `shared/types.ts`, where the page reads the same union. */
+export type { PermissionLevel };
 
 /** What the two external engines can be given. `ask` is not one of them. */
 export type ExternalLevel = Exclude<PermissionLevel, "ask">;
@@ -127,6 +131,32 @@ export function permissionForOpenCode(level: ExternalLevel): Record<string, stri
 }
 
 /**
+ * The same level, as the per-prompt tool switches OpenCode accepts.
+ *
+ * `permissionForOpenCode` configures a server ModelDock starts. A row with a
+ * base URL attaches to a server someone else started, with their config, and
+ * none of that applies — so a "read only" session there used to run with
+ * whatever that server allowed. A prompt can switch tools off for itself
+ * whichever server it lands on, and this is the level expressed that way.
+ *
+ * Only ever switches tools *off*. A tool the level allows is left to the
+ * server's own configuration, which may be stricter than ModelDock asked for.
+ */
+export function toolsForOpenCode(level: ExternalLevel): Record<string, false> {
+  const off: Record<string, false> = {};
+
+  for (const [tool, verdict] of Object.entries(permissionForOpenCode(level))) {
+    // Not a tool: it is the rule about leaving the project directory.
+    if (tool === "external_directory") continue;
+    if (verdict === "deny") off[tool] = false;
+  }
+  // OpenCode's third way of changing a file, governed by the same decision.
+  if (off.edit === false) off.patch = false;
+
+  return off;
+}
+
+/**
  * A project root as a Claude Code permission-rule path.
  *
  * `//` means "absolute from the filesystem root" — a single leading slash
@@ -135,6 +165,17 @@ export function permissionForOpenCode(level: ExternalLevel): Record<string, stri
  * `C:\work\harbor` has to be written `//c/work/harbor`.
  */
 export function toRulePath(root: string): string {
+  // A rule is `Tool(path)` and rules are joined with commas, so a directory
+  // whose name contains either would stop being a path and start being syntax
+  // — `/work/a,Bash` reads as a second rule granting a shell. Refused rather
+  // than escaped: the grammar has no escape documented, and guessing one is
+  // how this kind of hole gets reopened.
+  if (/[,()\n\r]/.test(root)) {
+    throw new AgentError(
+      "This project's path contains a comma, a bracket or a line break, which Claude Code's permission rules cannot express safely. Move or rename the directory to use Claude Code here.",
+    );
+  }
+
   const posix = root.replace(/\\/g, "/").replace(/\/+$/, "");
   const drive = /^([A-Za-z]):(\/.*)$/.exec(posix);
   const absolute = drive ? `/${drive[1]!.toLowerCase()}${drive[2]!}` : posix;
@@ -159,7 +200,17 @@ export function toRulePath(root: string): string {
  * what the UI and the docs are written against.
  */
 export function permissionArgsForClaude(level: ExternalLevel, root: string): string[] {
-  const scope = `${toRulePath(root)}/**`;
+  const base = toRulePath(root);
+  const scope = `${base}/**`;
+
+  // The same directories the built-in engine's edit tools refuse, for the same
+  // reason — see `PROTECTED` in `files/edit.ts`. A deny rule outranks an allow
+  // rule, so these hold inside the `Edit(scope)` grant below. They bind Claude
+  // Code's own edit tools and not a shell it starts, which is the limit
+  // `boundaryHolds` already states.
+  const guarded = [".git", ".claude", ".modeldock", ".opencode"].map(
+    (directory) => `Edit(${base}/${directory}/**)`,
+  );
 
   if (level === "read") {
     return [
@@ -179,7 +230,7 @@ export function permissionArgsForClaude(level: ExternalLevel, root: string): str
       "--allowedTools",
       [`Read(${scope})`, `Edit(${scope})`].join(","),
       "--disallowedTools",
-      ["Bash", "WebFetch", "WebSearch"].join(","),
+      ["Bash", "WebFetch", "WebSearch", ...guarded].join(","),
     ];
   }
 
@@ -188,6 +239,8 @@ export function permissionArgsForClaude(level: ExternalLevel, root: string): str
     "acceptEdits",
     "--allowedTools",
     [`Read(${scope})`, `Edit(${scope})`, "Bash"].join(","),
+    "--disallowedTools",
+    guarded.join(","),
   ];
 }
 

@@ -13,10 +13,11 @@ import { Hono } from "hono";
 
 import { modeldockHome, databasePath } from "../config.js";
 import { db } from "../db/index.js";
-import { connections, memories, projects, skills, threads } from "../db/schema.js";
+import { connections, projects, skills, threads } from "../db/schema.js";
 import { AGENT_LIST } from "../code/catalog.js";
 import { agentsFresh, checkAgent } from "../code/registry.js";
 import { keyStatus, keysLocation, savedNames } from "../keys.js";
+import { countMemories } from "../memory/store.js";
 import { checkConnection } from "../providers/registry.js";
 import { inspectScript } from "../scripts/runtime.js";
 import { syncSkills } from "../skills/scan.js";
@@ -141,10 +142,6 @@ healthRoutes.get("/health", async (c) => {
     .select({ total: count() })
     .from(projects)
     .where(isNull(projects.deletedAt));
-  const [memoryCount] = await database
-    .select({ total: count() })
-    .from(memories)
-    .where(isNull(memories.deletedAt));
 
   return c.json({
     home: modeldockHome(),
@@ -152,7 +149,7 @@ healthRoutes.get("/health", async (c) => {
     counts: {
       threads: threadCount?.total ?? 0,
       projects: projectCount?.total ?? 0,
-      memories: memoryCount?.total ?? 0,
+      memories: countMemories(),
     },
   });
 });

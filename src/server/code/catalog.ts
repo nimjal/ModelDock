@@ -20,9 +20,11 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import type { AgentKind } from "../../shared/types.js";
 import type { PermissionLevel } from "./permissions.js";
 
-export type AgentKind = "opencode" | "claude_code" | "builtin";
+/** Declared in `shared/types.ts`, where the page reads the same union. */
+export type { AgentKind };
 
 /** What the fields every agent has, whatever it is underneath. */
 interface AgentBase {

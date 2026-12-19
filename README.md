@@ -7,7 +7,7 @@
 Chat, memory and projects that outlive whichever model is behind them.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
-[![Node 20+](https://img.shields.io/badge/node-20%2B-blue.svg)](https://nodejs.org)
+[![Node 22+](https://img.shields.io/badge/node-22%2B-blue.svg)](https://nodejs.org)
 [![Status: Alpha](https://img.shields.io/badge/status-alpha-orange.svg)](#status)
 
 </div>
@@ -26,7 +26,7 @@ ModelDock inverts it. **The substrate is yours; the engine is a detail.**
 - Which model answers is a column in that database. Change it mid-conversation — the
   thread doesn't move.
 - That memory is served back out over MCP, so Claude Code, OpenCode and Cursor read the
-  *same* facts you saved here.
+  _same_ facts you saved here.
 - Two machines sync that file directly to each other, with no account and nothing in
   between.
 
@@ -40,7 +40,7 @@ the part you can't afford to rent.
 
 ```bash
 npx modeldock
-````
+```
 
 That's the whole install. It creates `~/.modeldock/`, migrates the database, opens the
 workspace on `127.0.0.1:8765`, and ships with Anthropic, OpenAI, Google and Ollama
@@ -97,7 +97,7 @@ have already started where they are.
 `generate_image` tool it can call mid-conversation. It is deliberately not tied to the
 model answering, because those are rarely the same thing: Anthropic publishes no image
 model at all, so Claude holding the conversation while OpenAI or a local endpoint makes
-the picture is the *ordinary* arrangement here, not a workaround. Same key, or a separate
+the picture is the _ordinary_ arrangement here, not a workaround. Same key, or a separate
 one, or a box on your own network — it is another connection, chosen the same way.
 
 **Memory** — durable facts that reach every conversation. Global memories always apply;
@@ -112,7 +112,7 @@ below; most projects are not a checkout, so the field stays optional.
 **Cowork** — a project with a directory gains read-only file tools in ordinary chat: read,
 list and search, shown as quiet tool-call lines in the transcript. It is not a mode you
 switch into and there is no second screen — the conversation is the same one. Cowork has no
-write tool and no shell tool, and that absence *is* its safety story: an ordinary chat
+write tool and no shell tool, and that absence _is_ its safety story: an ordinary chat
 cannot damage anything, so it needs no permission level and nothing to approve. Writing and
 running live in the Code surface, which has both.
 
@@ -139,11 +139,11 @@ reloads and reads back like any other.
 
 How much may happen in a run is a level you pick in the composer:
 
-| Level | What may happen | Directory boundary |
-|---|---|---|
-| **Read only** | read, search and list inside the project | enforced |
-| **Edit files** | also write files inside the project | enforced |
-| **Edit and run** | also run shell commands | **advisory** — see below |
+| Level             | What may happen                                                 | Directory boundary                    |
+| ----------------- | --------------------------------------------------------------- | ------------------------------------- |
+| **Read only**     | read, search and list inside the project                        | enforced                              |
+| **Edit files**    | also write files inside the project                             | enforced                              |
+| **Edit and run**  | also run shell commands                                         | **advisory** — see below              |
 | **Ask each time** | the same, but each write and each command is shown to you first | **advisory**, but nothing runs unseen |
 
 Every file rule ModelDock passes is anchored to the project directory, so at the first two
@@ -152,7 +152,7 @@ it is stronger still: a tool the level does not permit is not in the tool set at
 there is nothing to refuse.
 
 Once a shell is available the boundary stops being a guarantee, and it is worth saying
-plainly why. File permissions govern an agent's *own* tools, but a shell can start a process
+plainly why. File permissions govern an agent's _own_ tools, but a shell can start a process
 that opens anything your user account can. That is true of every coding agent, and no
 configuration flag closes it — only an OS-level sandbox does.
 
@@ -170,14 +170,14 @@ speaks none of those, a **custom script**.
 
 ### Providers
 
-| Kind | For | Needs |
-|---|---|---|
-| `anthropic` | Claude, direct | `ANTHROPIC_API_KEY` |
-| `openai` | GPT, direct | `OPENAI_API_KEY` |
-| `google` | Gemini, direct | `GOOGLE_GENERATIVE_AI_API_KEY` |
-| `ollama` | Local models | nothing |
-| `openai_compatible` | Everything else OpenAI-shaped | a base URL, and a key if the endpoint wants one |
-| `script` | Any API at all, as a short JavaScript module | whatever the script uses |
+| Kind                | For                                          | Needs                                           |
+| ------------------- | -------------------------------------------- | ----------------------------------------------- |
+| `anthropic`         | Claude, direct                               | `ANTHROPIC_API_KEY`                             |
+| `openai`            | GPT, direct                                  | `OPENAI_API_KEY`                                |
+| `google`            | Gemini, direct                               | `GOOGLE_GENERATIVE_AI_API_KEY`                  |
+| `ollama`            | Local models                                 | nothing                                         |
+| `openai_compatible` | Everything else OpenAI-shaped                | a base URL, and a key if the endpoint wants one |
+| `script`            | Any API at all, as a short JavaScript module | whatever the script uses                        |
 
 ### Custom engines
 
@@ -216,11 +216,11 @@ The external two are detected on `PATH` and in the usual install locations. Noth
 bundled or installed for you, and each runs with your own login and your own project files —
 your `CLAUDE.md`, your `AGENTS.md`, your slash commands, your MCP servers.
 
-| Engine | Runs on | Install |
-|---|---|---|
-| **ModelDock** | any connection above — the loop runs here | nothing |
-| OpenCode | its own configuration; ModelDock starts and stops its server | `curl -fsSL https://opencode.ai/install \| bash` |
-| Claude Code | its own login, over its documented headless CLI protocol | `npm install -g @anthropic-ai/claude-code` |
+| Engine        | Runs on                                                      | Install                                          |
+| ------------- | ------------------------------------------------------------ | ------------------------------------------------ |
+| **ModelDock** | any connection above — the loop runs here                    | nothing                                          |
+| OpenCode      | its own configuration; ModelDock starts and stops its server | `curl -fsSL https://opencode.ai/install \| bash` |
+| Claude Code   | its own login, over its documented headless CLI protocol     | `npm install -g @anthropic-ai/claude-code`       |
 
 Only the built-in engine offers **Ask each time**, and only it keeps a session you can pick
 up on another machine.
@@ -312,7 +312,7 @@ Where two devices genuinely change the same field, the later write wins and both
 on which one that was.
 
 What stays put is as deliberate as what travels. A project's `directory` and an agent's
-install path describe *that* machine, so they never leave it — a synced coding agent arrives
+install path describe _that_ machine, so they never leave it — a synced coding agent arrives
 on the other side reported as not installed, which is the truth. Skills don't sync at all:
 the folder on disk is the source, and `~/.modeldock/skills/` is a directory any file-syncing
 tool already handles.
@@ -389,7 +389,7 @@ Several others carry real weight:
   suggestion and the rest of your disk.
 - `tests/agents.test.ts` — that every file rule handed to an agent is anchored to the
   project root. It exists because the first version wasn't: `--allowedTools "Read"`
-  pre-approves the Read tool for *any* path, and a live run read `/etc/hosts` from a
+  pre-approves the Read tool for _any_ path, and a live run read `/etc/hosts` from a
   read-only session before it was caught. These drive a fake CLI fixture over the real
   subprocess path, so they run on a machine with no coding agent installed.
 - `tests/approval.test.ts` — that a call needing approval does not happen until it has one,
@@ -433,7 +433,7 @@ Not built yet:
 Claude Code sessions are machine-local: `--resume` only works where `~/.claude` holds the
 session, so `threads.agentSessionId` does not travel and is deliberately excluded from sync.
 ModelDock's own transcript is always complete regardless — and a **built-in** coding session
-has no such problem, because its session *is* that transcript.
+has no such problem, because its session _is_ that transcript.
 
 At **Edit and run** and **Ask each time**, a shell can reach outside the project directory.
 This is a property of shells, not a gap in the configuration; see

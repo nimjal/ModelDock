@@ -24,6 +24,7 @@ import { SkillsPanel } from "./components/SkillsPanel";
 import { Welcome } from "./components/Welcome";
 import {
   api,
+  onSignedOut,
   type AgentView,
   type ConnectionView,
   type ProjectView,
@@ -42,6 +43,10 @@ export function App() {
     () => (localStorage.getItem("modeldock.theme") as Theme) ?? "system",
   );
   const [booted, setBooted] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
+
+  // Ahead of the effects that call the API, so the very first 401 is heard.
+  useEffect(() => onSignedOut(() => setSignedOut(true)), []);
 
   useEffect(() => {
     localStorage.setItem("modeldock.theme", theme);
@@ -98,7 +103,11 @@ export function App() {
       }
       await refresh();
       setBooted(true);
-    })();
+    })().catch((error: unknown) => {
+      // A 401 has already put the signed-out notice up, and that is the whole
+      // answer. Anything else is still worth seeing in the console.
+      console.error(error);
+    });
   }, [refresh]);
 
   /** Leaving setup, either finished or skipped. Both mean "don't open here again". */
@@ -213,6 +222,23 @@ export function App() {
     setSurface(next);
     setNavOpen(false);
   };
+
+  // Instead of the shell rather than over it: without the session cookie every
+  // panel behind this would be empty or failing, and none of it is actionable.
+  if (signedOut) {
+    return (
+      <main className="flex h-full items-center justify-center p-6">
+        <p
+          role="alert"
+          className="max-w-md text-center text-[0.9375rem]"
+          style={{ color: "var(--ink-2)" }}
+        >
+          This browser is not signed in to ModelDock. Run <code>modeldock</code> and open the link
+          it prints.
+        </p>
+      </main>
+    );
+  }
 
   return (
     <div className="flex h-full">

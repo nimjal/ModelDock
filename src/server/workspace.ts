@@ -56,7 +56,19 @@ export async function workspaceRow(db: Db): Promise<Workspace> {
 
 /** The settings a caller is allowed to change. The lifecycle columns are not. */
 export type WorkspaceChanges = Partial<
-  Pick<Workspace, "defaultConnectionId" | "defaultModel" | "imageConnectionId" | "imageModel">
+  Pick<
+    Workspace,
+    | "defaultConnectionId"
+    | "defaultModel"
+    | "imageConnectionId"
+    | "imageModel"
+    | "searchProvider"
+    | "searchBaseUrl"
+    | "searchApiKeyEnv"
+    | "sandboxEnabled"
+    | "sandboxImage"
+    | "sandboxNetwork"
+  >
 >;
 
 /**

@@ -96,20 +96,20 @@ describe("resolveModel", () => {
 
 describe("credentials", () => {
   it("never writes a key to the database", async () => {
-    process.env.SECRET_KEY_VAR = "sk-do-not-persist";
+    process.env.SECRET_VAR_KEY = "sk-do-not-persist";
 
     await db().insert(connections).values({
       name: "Keyed",
       kind: "anthropic",
       model: "claude-sonnet-4-5",
-      apiKeyEnv: "SECRET_KEY_VAR",
+      apiKeyEnv: "SECRET_VAR_KEY",
     });
 
     const [row] = await db().select().from(connections);
 
     // The row names the variable and nothing more. Serialising the whole row
     // is the check that matters: it is what a backup or a sync would carry.
-    expect(row!.apiKeyEnv).toBe("SECRET_KEY_VAR");
+    expect(row!.apiKeyEnv).toBe("SECRET_VAR_KEY");
     expect(JSON.stringify(row)).not.toContain("sk-do-not-persist");
 
     // But it still resolves, from the environment, at call time.

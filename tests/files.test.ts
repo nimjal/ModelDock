@@ -224,4 +224,33 @@ describe("search_files", () => {
     });
     expect(String(result.error)).toContain("outside");
   });
+
+  it("stops a pattern that would otherwise hold the whole server", async () => {
+    // Catastrophic backtracking: exponential in the length of a near-miss.
+    // Unwatched, this single call does not return in any useful time, and
+    // nothing else is served while it runs.
+    mkdirSync(join(root, "slow"), { recursive: true });
+    writeFileSync(join(root, "slow", "trap.txt"), `${"a".repeat(64)}!\n`);
+
+    const started = Date.now();
+    const result = await run("search_files", {
+      pattern: "^(a+)+$",
+      path: "slow",
+      glob: "",
+      maxResults: 50,
+    });
+
+    expect(String(result.error)).toMatch(/too long/);
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it("still finds an ordinary match after the watch was added", async () => {
+    const result = await run("search_files", {
+      pattern: "needle\\s+in",
+      path: ".",
+      glob: "",
+      maxResults: 50,
+    });
+    expect(result.matches).toHaveLength(1);
+  });
 });

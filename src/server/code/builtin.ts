@@ -46,9 +46,12 @@ import { fileTools } from "../files/tools.js";
 import { imageTools } from "../images/tools.js";
 import { buildSystemPrompt } from "../memory/inject.js";
 import { ConnectionError, resolveModel } from "../providers/registry.js";
-import { imageEngine } from "../workspace.js";
+import { sandboxMode } from "../sandbox/registry.js";
+import { sandboxExecutor } from "../sandbox/run.js";
+import { imageEngine, workspaceRow } from "../workspace.js";
 import { AgentError, type CodingAgentAdapter, type RunContext, type RunResult } from "./adapter.js";
 import { approvalFor, approvalSecret } from "./approval.js";
+import { secretNames } from "./env.js";
 import { toolsForLevel } from "./permissions.js";
 
 /**
@@ -60,19 +63,26 @@ import { toolsForLevel } from "./permissions.js";
 const MAX_STEPS = 48;
 
 /**
- * The environment variables this store names as holding credentials.
+ * Where `run_command` runs for this turn: the host, or a container.
  *
- * Read from both tables rather than hard-coded, because the whole point of
- * `apiKeyEnv` is that someone can name their own — a deny-list of the
- * conventional names would miss exactly the person who set `WORK_ANTHROPIC_KEY`.
+ * Decided once, from the workspace setting, before the model is called. The
+ * third case is the one that matters. A sandbox that was asked for and cannot
+ * run ends the turn with the reason — it never becomes the host shell, because
+ * someone who switched the sandbox on did so precisely to keep commands off
+ * their machine. Returning `undefined` is what selects the host, and it is
+ * returned for `off` alone.
  */
-async function secretNames(database: Db): Promise<string[]> {
-  const [conns, agents] = await Promise.all([
-    database.select({ env: connections.apiKeyEnv }).from(connections).all(),
-    database.select({ env: codingAgents.authTokenEnv }).from(codingAgents).all(),
-  ]);
+async function shellExecutor(database: Db, root: string, secrets: string[]) {
+  const mode = await sandboxMode(database);
 
-  return [...conns, ...agents].map((row) => row.env).filter((env): env is string => Boolean(env));
+  if (mode.state === "off") return undefined;
+  if (mode.state === "unavailable") {
+    throw new AgentError(
+      `The sandbox is switched on but cannot run, so no command was run: ${mode.problem} ` +
+        "Fix that, or switch the sandbox off in Settings to run commands on this machine.",
+    );
+  }
+  return sandboxExecutor(mode.sandbox, root, secrets);
 }
 
 export const builtinAdapter: CodingAgentAdapter = {
@@ -103,6 +113,10 @@ export const builtinAdapter: CodingAgentAdapter = {
     // subprocess should not be the one place that rule leaks.
     const secrets = allowed.shell ? await secretNames(database) : [];
 
+    // Only asked at a level that has a shell at all: a read-only session runs
+    // no commands, so a sandbox that is down is no reason to refuse it.
+    const executor = allowed.shell ? await shellExecutor(database, root, secrets) : undefined;
+
     // The same system prompt an ordinary turn gets, so a coding session knows
     // the project's memories and which skills exist. The external engines
     // receive this on stdin instead; here it goes where it belongs.
@@ -120,7 +134,15 @@ export const builtinAdapter: CodingAgentAdapter = {
     const tools = {
       ...fileTools({ root }),
       ...(allowed.edit ? editTools({ root }) : {}),
-      ...(allowed.shell ? shellTools({ root, signal: context.signal, secrets }) : {}),
+      ...(allowed.shell
+        ? shellTools({
+            root,
+            signal: context.signal,
+            secrets,
+            executor,
+            sandboxed: Boolean(executor),
+          })
+        : {}),
       ...(drawing ? imageTools({ engine: drawing }) : {}),
     };
 

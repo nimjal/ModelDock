@@ -16,5 +16,5 @@
     "verbatimModuleSyntax": false,
     "types": ["node", "vite/client"]
   },
-  "include": ["src", "scripts", "tests", "vite.config.ts", "drizzle.config.ts", "vitest.config.ts"]
+  "include": ["src", "scripts", "tests", "vite.config.ts", "vitest.config.ts"]
 }

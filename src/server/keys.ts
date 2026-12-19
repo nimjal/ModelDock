@@ -30,14 +30,24 @@
  * are written into `process.env` of a process that spawns coding agents and
  * shells. A variable that changes how a program starts — `PATH`,
  * `NODE_OPTIONS`, `LD_PRELOAD` — is not a credential, and accepting one would
- * turn a settings form into a way to run code. The allowed shape is narrow and
- * the deny list is explicit.
+ * turn a settings form into a way to run code.
+ *
+ * The rule is an allow-list: a name has to *look like* a key, ending in `_KEY`,
+ * `_TOKEN` or `_SECRET`, which every provider's documented variable does. The
+ * deny list that used to stand alone here could only ever name the dangerous
+ * variables someone had thought of, and `HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`
+ * and `ANTHROPIC_BASE_URL` — each a way to redirect or intercept traffic — were
+ * not among them. It is kept as a second line, not the first.
+ *
+ * The same rule applies to a name being *read*. A connection names the variable
+ * whose value is sent to its base URL, so a name that is not a model key — a
+ * cloud or source-control credential — is refused there too: see
+ * `credentialProblem`.
  */
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 
-import { keysPath, modeldockHome } from "./config.js";
+import { ensureHome, keysPath, modeldockHome } from "./config.js";
 
 export class KeyError extends Error {}
 
@@ -98,6 +108,18 @@ export interface KeyStatus {
   shadowsEnvironment: boolean;
 }
 
+/** What every provider's documented key variable ends in. */
+const CREDENTIAL_SHAPE = /_(KEY|TOKEN|SECRET)$/i;
+
+/**
+ * Credentials that are real, end the right way, and are not for a model.
+ *
+ * A connection sends the value of the variable it names to the address it is
+ * given. These are the families whose value would be worth sending somewhere it
+ * should not go, and that no model provider this app speaks to is keyed by.
+ */
+const NOT_A_MODEL_KEY = /^(AWS|GITHUB|GH|GITLAB|NPM|NODE|SSH|DOCKER|CI|ACTIONS)_/i;
+
 export function checkName(name: string): string {
   const trimmed = name.trim();
   if (!trimmed) throw new KeyError("Give the variable a name.");
@@ -111,7 +133,33 @@ export function checkName(name: string): string {
       `${trimmed} changes how programs on this machine start, so ModelDock will not set it. Use the variable your provider documents.`,
     );
   }
+  if (!CREDENTIAL_SHAPE.test(trimmed)) {
+    throw new KeyError(
+      `${trimmed} does not look like a key. ModelDock only handles variables whose names end in _KEY, _TOKEN or _SECRET — rename it, for example to ${trimmed.toUpperCase()}_KEY.`,
+    );
+  }
+  if (NOT_A_MODEL_KEY.test(trimmed)) {
+    throw new KeyError(
+      `${trimmed} is a credential for something other than a model, so ModelDock will not read or set it. Use the variable your provider documents.`,
+    );
+  }
   return trimmed;
+}
+
+/**
+ * Why a name may not be used as a key, or null when it may.
+ *
+ * For the places that *read* a variable somebody else named — a connection row,
+ * an agent's token, a row that arrived by sync — where the useful answer is a
+ * sentence to show rather than an exception to catch.
+ */
+export function credentialProblem(name: string): string | null {
+  try {
+    checkName(name);
+    return null;
+  } catch (error) {
+    return (error as Error).message;
+  }
 }
 
 /**
@@ -139,7 +187,9 @@ function readFile(): Map<string, string> {
     if (split <= 0) continue;
     const name = trimmed.slice(0, split).trim();
     const value = trimmed.slice(split + 1);
-    if (!NAME_SHAPE.test(name) || !value) continue;
+    // The same rule a name typed into the app passes. The file can be edited by
+    // hand, and a line there should not be able to do what the form refuses.
+    if (credentialProblem(name) || !value) continue;
     values.set(name, value);
   }
   return values;
@@ -147,7 +197,7 @@ function readFile(): Map<string, string> {
 
 function writeFile(values: Map<string, string>): void {
   const path = keysPath();
-  mkdirSync(dirname(path), { recursive: true });
+  ensureHome();
 
   const body = [
     "# ModelDock — API keys for this machine.",
@@ -189,7 +239,9 @@ export function loadKeys(): number {
 }
 
 export function keyStatus(name: string): KeyStatus {
-  const value = process.env[name];
+  // A name that is not a key reports as unset. The tail of a variable is four
+  // characters of it, and this function is reachable with a name from a row.
+  const value = credentialProblem(name) ? undefined : process.env[name];
   const fromFile = loaded.has(name) && loaded.get(name) === value;
 
   return {

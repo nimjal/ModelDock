@@ -22,10 +22,9 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 
-import { approvalSecretPath } from "../config.js";
+import { approvalSecretPath, ensureHome } from "../config.js";
 import type { PermissionLevel } from "./permissions.js";
 
 /**
@@ -82,7 +81,7 @@ export function approvalSecret(): string {
   }
 
   const secret = randomBytes(32).toString("hex");
-  mkdirSync(dirname(path), { recursive: true });
+  ensureHome();
   writeFileSync(path, `${secret}\n`, { mode: 0o600 });
   try {
     chmodSync(path, 0o600);
@@ -92,9 +91,4 @@ export function approvalSecret(): string {
 
   cached = secret;
   return secret;
-}
-
-/** Only tests need this: they move `MODELDOCK_HOME` between files. */
-export function forgetSecret(): void {
-  cached = null;
 }

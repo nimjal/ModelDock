@@ -72,7 +72,7 @@ vi.mock("../src/server/providers/registry.js", async (importOriginal) => {
   };
 });
 
-const { createApp } = await import("../src/server/app.js");
+const { createApp } = await import("./helpers.js");
 const { db } = await import("../src/server/db/index.js");
 const { connections, messages, projects, threads } = await import("../src/server/db/schema.js");
 

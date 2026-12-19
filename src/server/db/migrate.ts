@@ -1,12 +1,11 @@
 /**
  * Schema creation, applied on every open.
  *
- * Drizzle Kit generates SQL into `drizzle/`, but that directory is only
- * present in a source checkout — a published package would have to carry it
- * and resolve it relative to a bundled binary. The schema is small enough
- * that stating it here keeps `npx modeldock` a single self-contained file,
- * and every statement is `IF NOT EXISTS`, so opening an existing database is
- * a no-op.
+ * The schema is stated here as SQL rather than generated into a directory a
+ * published package would have to carry and resolve relative to a bundled
+ * binary. It is small enough that this keeps `npx modeldock` a single
+ * self-contained file, and every statement is `IF NOT EXISTS`, so opening an
+ * existing database is a no-op.
  *
  * When a column has to change, add a numbered step to `MIGRATIONS` rather
  * than editing an earlier one. `user_version` records how far a database has
@@ -14,6 +13,8 @@
  */
 
 import type BetterSqlite3 from "better-sqlite3";
+
+import { exportMemories } from "../memory/migrate.js";
 
 const INITIAL = `
 CREATE TABLE IF NOT EXISTS connections (
@@ -226,6 +227,42 @@ const SCRIPTED = `
 ALTER TABLE connections ADD COLUMN script TEXT;
 `;
 
+/**
+ * Optional tools: web search and the sandbox.
+ *
+ * Columns on the workspace row rather than a table of their own, for the reason
+ * `schema.ts` gives — but unlike the four already there, none of these travels.
+ * A SearXNG address, a container runtime and whether to use it are facts about
+ * this machine, and `sync/tables.ts` skips all six.
+ */
+const TOOLS = `
+ALTER TABLE workspace ADD COLUMN search_provider TEXT;
+ALTER TABLE workspace ADD COLUMN search_base_url TEXT;
+ALTER TABLE workspace ADD COLUMN search_api_key_env TEXT;
+ALTER TABLE workspace ADD COLUMN sandbox_enabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE workspace ADD COLUMN sandbox_image TEXT;
+ALTER TABLE workspace ADD COLUMN sandbox_network INTEGER NOT NULL DEFAULT 0;
+`;
+
+/**
+ * Memory leaves the database.
+ *
+ * It is a folder of Markdown files now (`memory/store.ts`), and the files are
+ * the only copy — so the rows are written out by the `BEFORE` hook registered
+ * below, in the same transaction, before this drops their table.
+ *
+ * The changelog rows go with it, and that is not tidiness. `changesSince`
+ * skips entries for a table it no longer knows, and `exchange` stops pushing
+ * when a batch comes back empty; a run of five hundred leftover `memories`
+ * entries would therefore end every push at the same place, forever.
+ */
+const MEMORY_FILES = `
+DELETE FROM changelog WHERE tbl = 'memories';
+DROP INDEX IF EXISTS memories_scope_idx;
+DROP INDEX IF EXISTS memories_live_idx;
+DROP TABLE IF EXISTS memories;
+`;
+
 /** Ordered. Index + 1 is the `user_version` a database reaches by running it. */
 export const MIGRATIONS: string[] = [
   INITIAL,
@@ -235,7 +272,24 @@ export const MIGRATIONS: string[] = [
   BUILTIN_AGENT,
   WORKSPACE,
   SCRIPTED,
+  TOOLS,
+  MEMORY_FILES,
 ];
+
+/**
+ * Work a step needs done before its SQL runs, keyed by the step's index.
+ *
+ * A step is SQL and nothing else, which is right for nearly all of them. The
+ * exception is one that destroys data something outside the database must
+ * receive first — rows that have to become files before their table is
+ * dropped. The hook runs inside the step's transaction, so if it throws the
+ * table is still there and the next open tries again.
+ */
+export const BEFORE: Record<number, (sqlite: BetterSqlite3.Database) => void> = {
+  // Keyed by lookup rather than by number, so a step added ahead of this one
+  // cannot leave the hook attached to the wrong SQL.
+  [MIGRATIONS.indexOf(MEMORY_FILES)]: exportMemories,
+};
 
 export function runMigrations(sqlite: BetterSqlite3.Database): void {
   const current = sqlite.pragma("user_version", { simple: true }) as number;
@@ -247,6 +301,7 @@ export function runMigrations(sqlite: BetterSqlite3.Database): void {
     // with half the step applied — which made every subsequent open fail
     // permanently, because the next run would replay the ALTERs.
     const step = sqlite.transaction(() => {
+      BEFORE[version]?.(sqlite);
       sqlite.exec(MIGRATIONS[version]!);
       // pragma values cannot be bound, and `version` is a loop counter over a
       // fixed-length local array, so there is nothing here to inject.

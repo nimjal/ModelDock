@@ -46,7 +46,6 @@ describe("the schema the app compiles against", () => {
       "changelog",
       "coding_agents",
       "connections",
-      "memories",
       "messages",
       "projects",
       "skills",

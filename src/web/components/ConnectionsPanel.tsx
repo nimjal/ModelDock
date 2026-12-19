@@ -30,6 +30,7 @@ import {
   type KindSpec,
   type ScriptTemplate,
 } from "../lib/api";
+import { Field } from "./Field";
 import { ModelPicker } from "./ModelPicker";
 import { ScriptEditor, type ScriptStart } from "./ScriptEditor";
 
@@ -562,48 +563,5 @@ function ConnectionForm({
         </button>
       </div>
     </div>
-  );
-}
-
-function Field({
-  label,
-  value,
-  onChange,
-  placeholder,
-  mono,
-  hint,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  placeholder?: string;
-  mono?: boolean;
-  hint?: string;
-}) {
-  return (
-    <label className="mb-2.5 block">
-      <span
-        className="block text-[0.6875rem] font-medium uppercase tracking-wider"
-        style={{ color: "var(--ink-3)" }}
-      >
-        {label}
-      </span>
-      <input
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={placeholder}
-        className="mt-1 w-full rounded-[var(--radius-sm)] border px-2.5 py-1.5 text-[0.8125rem] outline-none placeholder:text-[var(--ink-3)]"
-        style={{
-          borderColor: "var(--line)",
-          background: "var(--paper)",
-          fontFamily: mono ? "var(--font-mono)" : undefined,
-        }}
-      />
-      {hint && (
-        <span className="mt-1 block text-[0.6875rem]" style={{ color: "var(--ink-3)" }}>
-          {hint}
-        </span>
-      )}
-    </label>
   );
 }

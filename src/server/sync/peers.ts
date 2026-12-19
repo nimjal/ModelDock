@@ -16,12 +16,12 @@
  * arrangement self-heals; the alternative silently corrupts.
  */
 
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { ulid } from "ulid";
 
-import { modeldockHome } from "../config.js";
+import { ensureHome, modeldockHome } from "../config.js";
 
 export interface Peer {
   id: string;
@@ -39,7 +39,7 @@ interface PeersFile {
   peers: Peer[];
 }
 
-export function peersPath(): string {
+function peersPath(): string {
   return join(modeldockHome(), "peers.json");
 }
 
@@ -58,7 +58,7 @@ function read(): PeersFile | null {
 
 export function write(file: PeersFile): void {
   const path = peersPath();
-  mkdirSync(dirname(path), { recursive: true });
+  ensureHome();
   writeFileSync(path, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
   try {
     // `writeFileSync`'s mode only applies when it creates the file, so an
@@ -128,9 +128,4 @@ export function removePeer(id: string): boolean {
 
   write({ self: deviceId(), peers: left });
   return true;
-}
-
-/** Only tests need this: they change `MODELDOCK_HOME` between files. */
-export function forgetDevice(): void {
-  cached = null;
 }

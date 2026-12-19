@@ -93,7 +93,14 @@ process.stdin.on("end", async () => {
         {
           type: "tool_result",
           tool_use_id: "toolu_01",
-          content: "export const port = 8765;",
+          // Normally a file's contents. When a test asks, it is instead which
+          // of the named variables this process can see — the only way to
+          // observe, from outside, what environment the adapter handed over.
+          content: process.env.FAKE_CLAUDE_REPORT_ENV
+            ? JSON.stringify(
+                process.env.FAKE_CLAUDE_REPORT_ENV.split(",").filter((name) => name in process.env),
+              )
+            : "export const port = 8765;",
         },
       ],
     },

@@ -228,7 +228,7 @@ function parseCheck(stderr: string): string | null {
  * URL instead. Both are matched: nothing else in ModelDock is imported from a
  * `data:` URL, so a frame there is always a script's.
  */
-export function scriptLine(error: unknown): number | null {
+function scriptLine(error: unknown): number | null {
   const stack = error instanceof Error ? (error.stack ?? "") : "";
   const match =
     /modeldock-script\/[^:\s)]*\.js:(\d+):\d+/.exec(stack) ??

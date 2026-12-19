@@ -60,6 +60,7 @@ node dist/cli.js      # run what you just built
 src/server/         Hono API, SQLite via Drizzle, MCP server
   db/               schema, migrations, and the one place that writes
   providers/        connection kinds → an AI SDK model
+  images/           connection kinds that can draw → an AI SDK image model, and the `generate_image` tool
   scripts/          custom engines: a JavaScript module, wrapped as an AI SDK model
     runtime.ts        loading and inspecting a script, and the ctx it is handed
     language.ts         a script as a language model — the prompt in, the stream protocol out
@@ -89,6 +90,8 @@ src/server/         Hono API, SQLite via Drizzle, MCP server
     peers.ts                    who this device is paired with, and its own id
     tables.ts                    which tables sync and which don't, and why
     run.ts                        `modeldock sync`, driving transport against every peer
+  gateway/          `/v1` — every model on this machine, served in OpenAI's and Anthropic's wire protocols
+  handoff/          pointing Claude Code and OpenCode at the gateway: a diff first, a backup, a revert
   skills/           SKILL.md discovery, indexing and loading
   memory/           what every turn is told, and the tool that writes to it
 src/web/            React 19 + Vite + Tailwind
@@ -113,7 +116,7 @@ devices disagree weeks later. `tests/write.test.ts` enforces this by
 scanning the entire `src/server` tree for `.insert(` and `.update(` calls
 and failing if either appears outside the two files allowed to contain them.
 
-The *only* other permitted writer is `src/server/sync/changelog.ts`. It
+The _only_ other permitted writer is `src/server/sync/changelog.ts`. It
 exists because applying a change that arrived from another device is a
 different operation from making one here: it has to keep that row's
 original timestamp and origin device rather than minting new ones, which is
@@ -180,7 +183,7 @@ anything nearby:
   and that every file rule handed to an external agent is anchored to the
   project root rather than a bare tool name. The second exists because the
   first version of Claude Code's flags wasn't anchored: `--allowedTools
-  "Read"` pre-approves the Read tool for *any* path, and a live run read
+  "Read"` pre-approves the Read tool for _any_ path, and a live run read
   `/etc/hosts` from a read-only session before it was caught.
 
 ## Security-critical files

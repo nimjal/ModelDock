@@ -18,6 +18,11 @@ export default defineConfig({
     // check stays strict rather than being widened for development, and the
     // Origin the browser attaches (localhost:5173) is allowed explicitly in
     // src/server/main.ts.
+    //
+    // The session cookie needs nothing here. The sign-in link is opened on
+    // this port and proxied like any other `/api` request, so the Set-Cookie
+    // and the redirect to `/` come back through Vite and the browser files the
+    // cookie under localhost — where the page is.
     proxy: {
       "/api": {
         target: `http://127.0.0.1:${API_PORT}`,

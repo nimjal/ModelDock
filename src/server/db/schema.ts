@@ -5,6 +5,9 @@
  * belong to ModelDock, not to whichever engine answered a given turn. Swap
  * providers and the thread is untouched, because the provider is a column.
  *
+ * Memory is the one of those that is not a table. It is a folder of Markdown
+ * files a person can read and edit directly — see `memory/store.ts`.
+ *
  * Two conventions run through every table:
  *
  *   - Identifiers are ULIDs, not autoincrementing integers, and every row
@@ -154,31 +157,6 @@ export const messages = sqliteTable(
 );
 
 /**
- * A durable fact that outlives the conversation it came from.
- *
- * Global memories reach every turn; project memories reach turns in their
- * project. `sourceThreadId` is kept so a memory can be traced back to where
- * it was learned.
- */
-export const memories = sqliteTable(
-  "memories",
-  {
-    id: id(),
-    scope: text("scope", { enum: ["global", "project"] }).notNull(),
-    projectId: text("project_id").references(() => projects.id),
-    kind: text("kind", { enum: ["fact", "preference", "instruction"] })
-      .notNull()
-      .default("fact"),
-    title: text("title").notNull(),
-    body: text("body").notNull(),
-    sourceThreadId: text("source_thread_id").references(() => threads.id),
-    pinned: integer("pinned", { mode: "boolean" }).notNull().default(false),
-    ...lifecycle,
-  },
-  (table) => [index("memories_scope_idx").on(table.scope, table.projectId)],
-);
-
-/**
  * A coding agent ModelDock can drive.
  *
  * Deliberately its own table rather than another `connections.kind`. A
@@ -317,6 +295,27 @@ export const workspace = sqliteTable("workspace", {
    */
   imageConnectionId: text("image_connection_id").references(() => connections.id),
   imageModel: text("image_model"),
+  /**
+   * Web search: which provider, where it lives, and the *name* of the variable
+   * holding its key — never the key, the same rule `connections.apiKeyEnv`
+   * follows. All null until someone turns search on, and `search/registry.ts`
+   * is what decides whether the three add up to something usable.
+   *
+   * These and the sandbox columns below describe this machine, so they are the
+   * one part of this row that does not sync. See `sync/tables.ts`.
+   */
+  searchProvider: text("search_provider"),
+  searchBaseUrl: text("search_base_url"),
+  searchApiKeyEnv: text("search_api_key_env"),
+  /**
+   * The sandbox: whether commands run in a container, which image, and whether
+   * a coding thread's container may reach the network. Off by default in both
+   * senses. `sandbox/registry.ts` turns these into a runnable sandbox or a
+   * sentence saying why there is not one.
+   */
+  sandboxEnabled: integer("sandbox_enabled", { mode: "boolean" }).notNull().default(false),
+  sandboxImage: text("sandbox_image"),
+  sandboxNetwork: integer("sandbox_network", { mode: "boolean" }).notNull().default(false),
   ...lifecycle,
 });
 
@@ -356,20 +355,8 @@ export const changelog = sqliteTable(
 
 export type Connection = typeof connections.$inferSelect;
 export type Project = typeof projects.$inferSelect;
-export type Thread = typeof threads.$inferSelect;
 export type Message = typeof messages.$inferSelect;
-export type Memory = typeof memories.$inferSelect;
 export type Skill = typeof skills.$inferSelect;
 export type CodingAgent = typeof codingAgents.$inferSelect;
 export type Workspace = typeof workspace.$inferSelect;
 export type Change = typeof changelog.$inferSelect;
-
-export type NewConnection = typeof connections.$inferInsert;
-export type NewProject = typeof projects.$inferInsert;
-export type NewThread = typeof threads.$inferInsert;
-export type NewMessage = typeof messages.$inferInsert;
-export type NewMemory = typeof memories.$inferInsert;
-export type NewSkill = typeof skills.$inferInsert;
-export type NewCodingAgent = typeof codingAgents.$inferInsert;
-export type NewWorkspace = typeof workspace.$inferInsert;
-export type NewChange = typeof changelog.$inferInsert;

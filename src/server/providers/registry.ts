@@ -22,6 +22,7 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModel } from "ai";
 
 import type { Connection } from "../db/schema.js";
+import { credentialProblem } from "../keys.js";
 import { ScriptLanguageModel } from "../scripts/language.js";
 import { KINDS } from "./catalog.js";
 
@@ -50,6 +51,13 @@ export function resolveApiKey(
     }
     return null;
   }
+
+  // The one place a connection's variable is read, so the one place the name is
+  // checked. A row can carry a name the form would refuse — it was saved before
+  // the rule existed, or it arrived from another device — and its value must
+  // not be sent to this connection's address on the strength of that.
+  const problem = credentialProblem(connection.apiKeyEnv);
+  if (problem) throw new ConnectionError(`"${connection.name}" cannot be used yet. ${problem}`);
 
   const value = process.env[connection.apiKeyEnv];
   if (!value) {

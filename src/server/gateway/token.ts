@@ -28,10 +28,10 @@
  */
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
-import { modeldockHome } from "../config.js";
+import { ensureHome, modeldockHome } from "../config.js";
 
 /** Recognisable in a config file, and obviously not an Anthropic key. */
 const PREFIX = "md-";
@@ -68,7 +68,7 @@ export function gatewayToken(): string {
 
   const minted = `${PREFIX}${randomBytes(24).toString("base64url")}`;
 
-  mkdirSync(dirname(path), { recursive: true });
+  ensureHome();
   writeFileSync(path, `${minted}\n`, { encoding: "utf8", mode: 0o600 });
   try {
     // Re-applied because `mode` only takes effect on creation, and a no-op on
@@ -109,7 +109,7 @@ export function rotateGatewayToken(): string {
  * its own would be a needless trap for anything speaking one and configured
  * like the other.
  */
-export function tokenFromHeaders(headers: Headers): string | null {
+function tokenFromHeaders(headers: Headers): string | null {
   const bearer = headers.get("authorization");
   if (bearer) {
     const match = /^Bearer\s+(.+)$/i.exec(bearer.trim());

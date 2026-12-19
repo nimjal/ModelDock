@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
-import { createApp } from "../src/server/app.js";
+import { createApp } from "./helpers.js";
 import { db } from "../src/server/db/index.js";
 import { connections, projects, threads } from "../src/server/db/schema.js";
 

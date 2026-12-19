@@ -49,14 +49,16 @@ import { join } from "node:path";
 import { tool } from "ai";
 import { z } from "zod";
 
-import { killTree, spawnCommand } from "../code/spawn.js";
+import {
+  type Captured,
+  capture,
+  DEFAULT_TIMEOUT_MS,
+  MAX_TIMEOUT_MS,
+  report,
+} from "../code/capture.js";
+import { spawnCommand } from "../code/spawn.js";
 import { savedNames } from "../keys.js";
 import { PRESETS } from "../providers/catalog.js";
-
-/** Enough output to be useful, not enough to blow out the context window. */
-const MAX_OUTPUT = 32 * 1024;
-const DEFAULT_TIMEOUT_MS = 60_000;
-const MAX_TIMEOUT_MS = 600_000;
 
 /**
  * Variables stripped from the child regardless of what the store names.
@@ -80,8 +82,30 @@ const ALWAYS_STRIP = [
   "GITHUB_TOKEN",
   "GH_TOKEN",
   "NPM_TOKEN",
+  // The web search providers' conventional names. A search key is as much a
+  // credential as a model key, and a shell has no more business reading it.
+  "BRAVE_API_KEY",
+  "TAVILY_API_KEY",
   ...PRESETS.map((preset) => preset.apiKeyEnv).filter((name): name is string => Boolean(name)),
 ];
+
+/** One command to run, however the caller chooses to run it. */
+export interface CommandRun {
+  command: string;
+  timeoutMs: number;
+  signal?: AbortSignal;
+}
+
+/**
+ * Where a command actually runs.
+ *
+ * `run_command` is one tool with two possible homes: the host, which is the
+ * rest of this file, and a container, which is `sandbox/run.ts`. The engine
+ * picks one and hands it in, so the tool itself never decides — and so there
+ * is no code path here that could quietly choose the host when a sandbox was
+ * asked for.
+ */
+export type Executor = (run: CommandRun) => Promise<Captured>;
 
 export interface ShellToolContext {
   /** Already resolved through `projectRoot`. */
@@ -90,16 +114,27 @@ export interface ShellToolContext {
   signal?: AbortSignal;
   /** Names of environment variables the store knows to hold credentials. */
   secrets?: string[];
+  /** Defaults to the host. Passed when the workspace runs commands in a container. */
+  executor?: Executor;
+  /** Set when `executor` is a container, so the description is honest about it. */
+  sandboxed?: boolean;
 }
 
-/** `process.env` minus anything that would hand a model a credential. */
-export function childEnv(secrets: string[] = []): NodeJS.ProcessEnv {
+/**
+ * `process.env` minus anything that would hand a model a credential.
+ *
+ * `keep` is for a child that is itself the client of one of those credentials
+ * — an agent that authenticates with its own vendor's key. It names the few
+ * variables that child may still see; everything else on the lists goes.
+ */
+export function childEnv(secrets: string[] = [], keep: string[] = []): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
+  const kept = new Set(keep);
 
   // Read from disk rather than from a cached list, so a key saved a moment ago
   // is already unreadable by the next command rather than by the next restart.
   for (const name of [...ALWAYS_STRIP, ...savedNames(), ...secrets]) {
-    delete env[name];
+    if (!kept.has(name)) delete env[name];
   }
 
   // So a script can tell, and behave differently if it wants to.
@@ -126,12 +161,50 @@ async function scriptFor(command: string): Promise<{ dir: string; file: string; 
     : { dir, file: "/bin/sh", args: [path] };
 }
 
-export function shellTools({ root, signal, secrets = [] }: ShellToolContext) {
+/** Run the command on this machine, as this user, in the project root. */
+export function hostExecutor(root: string, secrets: string[] = []): Executor {
+  return async ({ command, timeoutMs, signal }) => {
+    const { dir, file, args } = await scriptFor(command);
+
+    try {
+      // `args` holds a path this process generated, never the command. See
+      // the header for why that distinction is load-bearing on Windows.
+      const child = spawnCommand(file, args, {
+        cwd: root,
+        env: childEnv(secrets),
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+
+      return await capture(child, { timeoutMs, signal });
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => {
+        // A stray temp directory is not worth failing a command over.
+      });
+    }
+  };
+}
+
+const HOST_DESCRIPTION =
+  "Run a shell command in the project directory. Use for builds, tests and git. " +
+  "Output is truncated past 32KB, and the command is killed if it exceeds its timeout.";
+
+/**
+ * Says what is different, because the model will otherwise spend turns finding
+ * out: the image is whatever the workspace chose, so `git` or a compiler may
+ * simply not be there, and nothing outside the project exists.
+ */
+const SANDBOX_DESCRIPTION =
+  "Run a shell command in the project directory, inside a container. The project is mounted " +
+  "at /workspace and is the only part of this machine the command can see. Only the tools in " +
+  "the container image are installed, and the network may be unavailable. " +
+  "Output is truncated past 32KB, and the command is killed if it exceeds its timeout.";
+
+export function shellTools({ root, signal, secrets = [], executor, sandboxed }: ShellToolContext) {
+  const execute = executor ?? hostExecutor(root, secrets);
+
   return {
     run_command: tool({
-      description:
-        "Run a shell command in the project directory. Use for builds, tests and git. " +
-        "Output is truncated past 32KB, and the command is killed if it exceeds its timeout.",
+      description: sandboxed ? SANDBOX_DESCRIPTION : HOST_DESCRIPTION,
       inputSchema: z.object({
         command: z.string().min(1).describe("The command line to run, as you would type it."),
         timeout_ms: z
@@ -142,82 +215,8 @@ export function shellTools({ root, signal, secrets = [] }: ShellToolContext) {
           .describe("How long to allow before killing it.")
           .default(DEFAULT_TIMEOUT_MS),
       }),
-      execute: async ({ command, timeout_ms }) => {
-        const started = Date.now();
-        const { dir, file, args } = await scriptFor(command);
-
-        // `args` holds a path this process generated, never the command. See
-        // the header for why that distinction is load-bearing on Windows.
-        const child = spawnCommand(file, args, {
-          cwd: root,
-          env: childEnv(secrets),
-          stdio: ["pipe", "pipe", "pipe"],
-        });
-
-        let stdout = "";
-        let stderr = "";
-        let truncated = false;
-
-        const collect = (into: "out" | "err") => (buffer: Buffer) => {
-          const text = buffer.toString();
-          if (into === "out") {
-            if (stdout.length >= MAX_OUTPUT) truncated = true;
-            else stdout += text.slice(0, MAX_OUTPUT - stdout.length);
-          } else {
-            if (stderr.length >= MAX_OUTPUT) truncated = true;
-            else stderr += text.slice(0, MAX_OUTPUT - stderr.length);
-          }
-        };
-
-        child.stdout?.on("data", collect("out"));
-        child.stderr?.on("data", collect("err"));
-        // Closed rather than written to: a command that reads stdin should see
-        // end-of-input, not hang waiting for a person who is not there.
-        child.stdin?.end();
-
-        let timedOut = false;
-        // Defended rather than assumed: the schema supplies a default, but
-        // `setTimeout(fn, undefined)` fires on the next tick rather than never,
-        // so anything that reached here without validation would kill every
-        // command the instant it started.
-        const limit = Number.isFinite(timeout_ms) ? timeout_ms : DEFAULT_TIMEOUT_MS;
-        const timer = setTimeout(() => {
-          timedOut = true;
-          killTree(child);
-        }, limit);
-
-        const stop = () => killTree(child);
-        signal?.addEventListener("abort", stop, { once: true });
-
-        try {
-          const exitCode = await new Promise<number | null>((resolve) => {
-            child.on("error", () => resolve(null));
-            child.on("close", (code) => resolve(code));
-          });
-
-          const durationMs = Date.now() - started;
-
-          if (timedOut) {
-            // Returned, not thrown: the model should see what it managed to
-            // produce and decide what to do, the same as any other tool failure.
-            return {
-              error: `Timed out after ${Math.round(limit / 1000)}s and was killed.`,
-              stdout,
-              stderr,
-              exitCode: null,
-              durationMs,
-            };
-          }
-
-          return { command, exitCode, stdout, stderr, truncated, durationMs };
-        } finally {
-          clearTimeout(timer);
-          signal?.removeEventListener("abort", stop);
-          await rm(dir, { recursive: true, force: true }).catch(() => {
-            // A stray temp directory is not worth failing a command over.
-          });
-        }
-      },
+      execute: async ({ command, timeout_ms }) =>
+        report(await execute({ command, timeoutMs: timeout_ms, signal }), { command }),
     }),
   };
 }

@@ -30,6 +30,7 @@ import { createReadStream } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { createInterface } from "node:readline";
+import { Script, createContext } from "node:vm";
 import { tool } from "ai";
 import { z } from "zod";
 
@@ -44,6 +45,11 @@ const MAX_RESULTS = 100;
 const MAX_MATCH_LINE = 400;
 const MAX_SCANNED_FILES = 5000;
 const MAX_SCANNED_BYTES = 32 * 1024 * 1024;
+const MAX_PATTERN_LENGTH = 500;
+/** Longer than any line a person wrote; minified bundles are not worth matching past it. */
+const MAX_TESTED_LINE = 10_000;
+/** How long one line may hold the process before the pattern is called too slow. */
+const MATCH_BUDGET_MS = 250;
 
 /**
  * Directories that are never worth walking. Not a substitute for a real
@@ -68,11 +74,38 @@ export interface FileToolContext {
   root: string;
 }
 
+/**
+ * A regular expression that cannot hang the server.
+ *
+ * The pattern is the model's, and a pattern like `(a+)+$` takes exponential
+ * time on a line that almost matches. `RegExp` runs on the one thread that also
+ * serves every other request, and JavaScript offers no way to interrupt it —
+ * except that `vm` will abandon a script that runs past a deadline. So the
+ * match is run as a one-line script with a budget. This is `vm` as a stopwatch
+ * and nothing more: the pattern is data, the script is fixed, and nothing here
+ * relies on it for isolation.
+ */
+function watchedMatcher(pattern: RegExp): (line: string) => boolean {
+  const context = createContext({ pattern, line: "" });
+  const script = new Script("pattern.test(line)");
+
+  return (line) => {
+    context.line = line.length > MAX_TESTED_LINE ? line.slice(0, MAX_TESTED_LINE) : line;
+    return script.runInContext(context, { timeout: MATCH_BUDGET_MS }) as boolean;
+  };
+}
+
 /** A tool failure the model should see and act on, rather than a crash. */
 export function failure(error: unknown, candidate: string): { error: string } {
   if (error instanceof OutsideProject) return { error: error.message };
 
   const code = (error as { code?: string } | null)?.code;
+  if (code === "ERR_SCRIPT_EXECUTION_TIMEOUT") {
+    return {
+      error:
+        "That pattern took too long on one line and was stopped. Simplify it — nested repetition such as (a+)+ is the usual cause.",
+    };
+  }
   if (code === "ENOENT") return { error: `No such file: ${candidate}` };
   if (code === "EISDIR") return { error: `${candidate} is a directory, not a file.` };
   if (code === "ENOTDIR") return { error: `${candidate} is not a directory.` };
@@ -273,6 +306,7 @@ export function fileTools({ root }: FileToolContext) {
         pattern: z
           .string()
           .min(1)
+          .max(MAX_PATTERN_LENGTH)
           .describe("A JavaScript regular expression, e.g. 'function\\\\s+build'."),
         path: z
           .string()
@@ -293,9 +327,9 @@ export function fileTools({ root }: FileToolContext) {
           .default(50),
       }),
       execute: async ({ pattern, path, glob, maxResults }) => {
-        let test: RegExp;
+        let matcher: (line: string) => boolean;
         try {
-          test = new RegExp(pattern);
+          matcher = watchedMatcher(new RegExp(pattern));
         } catch (error) {
           return { error: `Invalid regular expression: ${(error as Error).message}` };
         }
@@ -357,7 +391,7 @@ export function fileTools({ root }: FileToolContext) {
               try {
                 for await (const line of reader) {
                   lineNumber++;
-                  if (!test.test(line)) continue;
+                  if (!matcher(line)) continue;
 
                   matches.push({
                     path: rel,

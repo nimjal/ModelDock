@@ -23,7 +23,10 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { UIMessageStreamWriter } from "ai";
 
+import { db } from "../db/index.js";
+import { childEnv } from "../files/shell.js";
 import { AgentError, type CodingAgentAdapter, type RunContext, type RunResult } from "./adapter.js";
+import { secretNames } from "./env.js";
 import { chunk, OpenParts, toolInput, toolName } from "./normalize.js";
 import { permissionArgsForClaude } from "./permissions.js";
 import { killTree, spawnCommand } from "./spawn.js";
@@ -74,8 +77,20 @@ export const claudeCodeAdapter: CodingAgentAdapter = {
     // `cmdLineFor`. Everything left on argv above is a fixed flag or an id.
     const stdin = skillIndex ? `${skillIndex}\n\n---\n\n${prompt}` : prompt;
 
+    // Claude Code runs a shell at `full`, and a shell prints its environment
+    // on request — so it is started with the same stripped environment a
+    // `run_command` gets, not with every key this process holds. It keeps the
+    // two variables it authenticates with itself, and its own token if the row
+    // names one; an OpenAI or search key was never its to read.
+    const env = childEnv(await secretNames(db()), [
+      "ANTHROPIC_API_KEY",
+      "ANTHROPIC_AUTH_TOKEN",
+      ...(agent.authTokenEnv ? [agent.authTokenEnv] : []),
+    ]);
+
     const child = spawnCommand(agent.command, args, {
       cwd: root,
+      env,
       stdio: ["pipe", "pipe", "pipe"],
     }) as ChildProcessWithoutNullStreams;
 

@@ -61,7 +61,7 @@ anyone deciding it should:
   past it without a Host this server could plausibly have produced, or with
   a mutating request that carries another site's Origin.
 - **Any path by which an API key reaches the database, a response body, or
-  a subprocess.** ModelDock's central promise is that it stores the *name*
+  a subprocess.** ModelDock's central promise is that it stores the _name_
   of an environment variable and never its value — a way to break that
   promise is a vulnerability regardless of which file it's found in.
 

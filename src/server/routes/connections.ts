@@ -21,6 +21,7 @@ import { db } from "../db/index.js";
 import { connections, type Connection } from "../db/schema.js";
 import { patch, patchWhere, put, stamp } from "../db/write.js";
 import { HttpError } from "../errors.js";
+import { credentialProblem } from "../keys.js";
 import { canGenerateImages } from "../images/catalog.js";
 import { KINDS, KIND_LIST, PRESETS, type ConnectionKind } from "../providers/catalog.js";
 import { listModels } from "../providers/models.js";
@@ -142,6 +143,23 @@ connectionRoutes.get("/connections/:id/models", async (c) => {
  * script it carries the draft source, which is how the editor lists models
  * before anything is saved.
  */
+/**
+ * A variable name as it may be stored on a row: null, or one that is a key.
+ *
+ * The name decides whose value is sent to the connection's address, so it is
+ * refused here, in a sentence, rather than saved and reported as broken later.
+ * `resolveApiKey` checks again at the point of use, for rows this route never
+ * saw.
+ */
+function keyName(input: string | null | undefined): string | null {
+  const name = input?.trim();
+  if (!name) return null;
+
+  const problem = credentialProblem(name);
+  if (problem) throw new HttpError(400, problem);
+  return name;
+}
+
 connectionRoutes.post("/models", async (c) => {
   const body = await c.req.json<{
     kind?: ConnectionKind;
@@ -155,7 +173,7 @@ connectionRoutes.post("/models", async (c) => {
   const spec = KINDS[body.kind];
 
   const name = body.label?.trim() || spec.label;
-  const apiKeyEnv = body.apiKeyEnv?.trim() || null;
+  const apiKeyEnv = keyName(body.apiKeyEnv);
 
   try {
     const models = await listModels({
@@ -195,6 +213,8 @@ connectionRoutes.post("/connections", async (c) => {
     throw new HttpError(400, `${spec.label} needs a base URL.`);
   }
 
+  const apiKeyEnv = keyName(body.apiKeyEnv) ?? spec.defaultApiKeyEnv;
+
   // Saved even if it does not load yet. Work in progress should survive a
   // syntax error, and the row reports the error until it is fixed.
   let script: string | null = null;
@@ -211,7 +231,7 @@ connectionRoutes.post("/connections", async (c) => {
       kind: body.kind,
       baseUrl: baseUrl || null,
       model,
-      apiKeyEnv: body.apiKeyEnv?.trim() || spec.defaultApiKeyEnv,
+      apiKeyEnv,
       script,
     });
 
@@ -235,7 +255,7 @@ connectionRoutes.patch("/connections/:id", async (c) => {
   if (body.name !== undefined) changes.name = body.name.trim();
   if (body.baseUrl !== undefined) changes.baseUrl = body.baseUrl?.trim() || null;
   if (body.model !== undefined) changes.model = body.model.trim();
-  if (body.apiKeyEnv !== undefined) changes.apiKeyEnv = body.apiKeyEnv?.trim() || null;
+  if (body.apiKeyEnv !== undefined) changes.apiKeyEnv = keyName(body.apiKeyEnv);
 
   if (body.script !== undefined) {
     const [current] = await db()

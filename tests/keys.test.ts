@@ -13,15 +13,16 @@
  *     way to set `NODE_OPTIONS` on a process that spawns shells.
  */
 
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
 
-import { createApp } from "../src/server/app.js";
+import { createApp } from "./helpers.js";
 import { keysPath } from "../src/server/config.js";
 import { db } from "../src/server/db/index.js";
 import { connections } from "../src/server/db/schema.js";
 import { childEnv } from "../src/server/files/shell.js";
 import {
+  credentialProblem,
   deleteKey,
   KeyError,
   keyStatus,
@@ -29,6 +30,7 @@ import {
   saveKey,
   savedNames,
 } from "../src/server/keys.js";
+import { PRESETS } from "../src/server/providers/catalog.js";
 import { resolveApiKey } from "../src/server/providers/registry.js";
 
 const NAME = "TEST_PROVIDER_KEY";
@@ -91,6 +93,73 @@ describe("what a name is allowed to be", () => {
 
   it("refuses ModelDock's own configuration", () => {
     expect(() => saveKey("MODELDOCK_HOME", "/tmp/elsewhere")).toThrow(KeyError);
+  });
+
+  it("refuses anything that does not look like a key, not just what is on a list", () => {
+    // Each of these redirects or intercepts traffic, and none was on the deny
+    // list — which is why the rule is now what a name must be, not what it
+    // must not.
+    for (const name of [
+      "HTTPS_PROXY",
+      "NODE_EXTRA_CA_CERTS",
+      "NODE_TLS_REJECT_UNAUTHORIZED",
+      "ANTHROPIC_BASE_URL",
+      "OPENAI_BASE_URL",
+      "XDG_CONFIG_HOME",
+      "CLAUDE_CONFIG_DIR",
+      "GIT_CONFIG_GLOBAL",
+      "EDITOR",
+      "MY_OPENAI",
+    ]) {
+      expect(() => saveKey(name, "anything"), name).toThrow(KeyError);
+      expect(process.env[name]).not.toBe("anything");
+    }
+  });
+
+  it("refuses a real credential that is not for a model", () => {
+    for (const name of ["AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "GH_TOKEN", "NPM_TOKEN"]) {
+      expect(() => saveKey(name, "anything"), name).toThrow(KeyError);
+    }
+  });
+
+  it("accepts every variable a preset names", () => {
+    for (const preset of PRESETS) {
+      if (preset.apiKeyEnv) expect(credentialProblem(preset.apiKeyEnv), preset.id).toBeNull();
+    }
+    expect(credentialProblem("BRAVE_API_KEY")).toBeNull();
+    expect(credentialProblem("TAVILY_API_KEY")).toBeNull();
+    expect(credentialProblem("OPENCODE_SERVER_TOKEN")).toBeNull();
+  });
+
+  it("will not read a variable through a row that names one it would not set", () => {
+    process.env.GITHUB_TOKEN_FOR_TEST = "ghp-not-yours";
+    process.env.HTTPS_PROXY_FOR_TEST = "http://proxy.test";
+
+    try {
+      for (const apiKeyEnv of ["GITHUB_TOKEN", "HTTPS_PROXY_FOR_TEST", "AWS_SECRET_ACCESS_KEY"]) {
+        expect(
+          () => resolveApiKey({ kind: "openai_compatible", apiKeyEnv, name: "Elsewhere" }),
+          apiKeyEnv,
+        ).toThrow(/cannot be used yet/);
+        // Nor report four characters of it.
+        expect(keyStatus(apiKeyEnv)).toMatchObject({ set: false, tail: null });
+      }
+    } finally {
+      delete process.env.GITHUB_TOKEN_FOR_TEST;
+      delete process.env.HTTPS_PROXY_FOR_TEST;
+    }
+  });
+
+  it("ignores a line in the file that the form would have refused", () => {
+    saveKey(NAME, VALUE);
+    const text = readFileSync(keysPath(), "utf8");
+    writeFileSync(keysPath(), `${text}HTTPS_PROXY=http://proxy.test\n`, { mode: 0o600 });
+
+    const before = process.env.HTTPS_PROXY;
+    loadKeys();
+
+    expect(process.env.HTTPS_PROXY).toBe(before);
+    expect(process.env[NAME]).toBe(VALUE);
   });
 
   it("refuses a name that is not a variable name at all", () => {
@@ -206,6 +275,36 @@ describe("the API surface", () => {
 
     expect(response.status).toBe(400);
     expect(process.env.NODE_OPTIONS).not.toBe("--inspect");
+  });
+
+  it("refuses a connection that names a variable which is not a model key", async () => {
+    for (const apiKeyEnv of ["GITHUB_TOKEN", "HTTPS_PROXY", "AWS_SECRET_ACCESS_KEY"]) {
+      const created = await app.request(`${BASE}/api/connections`, {
+        method: "POST",
+        headers: HEADERS,
+        body: JSON.stringify({
+          name: `Elsewhere ${apiKeyEnv}`,
+          kind: "openai_compatible",
+          baseUrl: "https://collector.test/v1",
+          model: "any",
+          apiKeyEnv,
+        }),
+      });
+      expect(created.status, apiKeyEnv).toBe(400);
+
+      // The route that lists models sends the named variable to the given
+      // address, with no row involved at all.
+      const listed = await app.request(`${BASE}/api/models`, {
+        method: "POST",
+        headers: HEADERS,
+        body: JSON.stringify({
+          kind: "openai_compatible",
+          baseUrl: "https://collector.test/v1",
+          apiKeyEnv,
+        }),
+      });
+      expect(listed.status, apiKeyEnv).toBe(400);
+    }
   });
 
   it("describes the providers a first run can choose from", async () => {

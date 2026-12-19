@@ -14,7 +14,7 @@
  * replayable history, and it cannot reconstruct a past state.
  */
 
-import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { getTableColumns } from "drizzle-orm";
 
@@ -145,6 +145,9 @@ function clocksFor(db: Db, tbl: string, rowIds: string[]): Map<string, Map<strin
   return byRow;
 }
 
+/** How far ahead of this device's clock an incoming change may be dated. */
+const MAX_CLOCK_SKEW_MS = 24 * 60 * 60 * 1000;
+
 /**
  * Write incoming changes, keeping whichever value the merge rule prefers.
  *
@@ -156,8 +159,18 @@ function clocksFor(db: Db, tbl: string, rowIds: string[]): Map<string, Map<strin
 export function applyChanges(db: Db, incoming: Change[]): number {
   if (incoming.length === 0) return 0;
 
+  // Last-writer-wins trusts the sender's clock, so the clock is the one thing
+  // that has to be bounded. A change dated next year would beat every edit
+  // made here until next year — one bad batch, from a device that is wrong
+  // about the time or lying about it, would pin its values in place. A day of
+  // slack is more skew than any working clock has; anything beyond is dropped.
+  const horizon = Date.now() + MAX_CLOCK_SKEW_MS;
+  const plausible = incoming.filter(
+    (change) => Number.isFinite(change.at) && change.at >= 0 && change.at <= horizon,
+  );
+
   // Foreign keys are on, so a message cannot be written before its thread.
-  const ordered = [...incoming].sort((a, b) => {
+  const ordered = [...plausible].sort((a, b) => {
     const table = APPLY_ORDER.indexOf(a.tbl) - APPLY_ORDER.indexOf(b.tbl);
     return table !== 0 ? table : a.at - b.at;
   });
@@ -243,7 +256,11 @@ export function applyChanges(db: Db, incoming: Change[]): number {
           rowId: change.rowId,
           at: change.at,
           origin: change.origin,
-          cols: Object.keys(change.cols).filter((column) => column !== "id"),
+          // The columns this device accepted, not the ones the sender named. A
+          // column that is refused here — a script, a path — was not written,
+          // and recording it would give it a clock and pass its name onward as
+          // though it had been.
+          cols: Object.keys(proposed).filter((column) => column !== "id"),
         })
         .run();
     }
@@ -294,6 +311,3 @@ export function seedLog(db: Db, origin: string): number {
 
   return seeded;
 }
-
-/** Unused here, but the obvious next thing: collapse duplicate (row, column). */
-export const compactable = { isNull, BATCH };

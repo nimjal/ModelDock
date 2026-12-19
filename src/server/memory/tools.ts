@@ -15,16 +15,22 @@ import { tool } from "ai";
 import { z } from "zod";
 
 import type { Db } from "../db/index.js";
-import { memories } from "../db/schema.js";
-import { put } from "../db/write.js";
+import { createMemory } from "./store.js";
 
 export interface MemoryToolContext {
+  /** Unused now that memory is a folder of files; kept so the callers did not have to change. */
   db: Db;
   projectId: string | null;
   threadId: string;
+  /**
+   * Whether this turn has already read web content. When it has, `remember`
+   * refuses: a memory is injected into every later conversation, so a fetched
+   * page able to get one saved would be instructing the model for good.
+   */
+  readWeb?: () => boolean;
 }
 
-export function memoryTools({ db, projectId, threadId }: MemoryToolContext) {
+export function memoryTools({ projectId, threadId, readWeb }: MemoryToolContext) {
   return {
     remember: tool({
       description: [
@@ -53,11 +59,18 @@ export function memoryTools({ db, projectId, threadId }: MemoryToolContext) {
           .default("global"),
       }),
       execute: async ({ title, body, kind, scope }) => {
+        if (readWeb?.()) {
+          return {
+            error:
+              "Nothing was saved: this turn has read content from the web, and memory is not written from a turn that has. Tell the person what you would have saved so they can ask for it in their next message.",
+          };
+        }
+
         // A project-scoped write outside a project has nowhere to go; saving
         // it globally is the useful reading of the intent.
         const effectiveScope = scope === "project" && projectId ? "project" : "global";
 
-        const row = put(db, memories, {
+        const row = createMemory({
           scope: effectiveScope,
           projectId: effectiveScope === "project" ? projectId : null,
           kind,
@@ -68,7 +81,7 @@ export function memoryTools({ db, projectId, threadId }: MemoryToolContext) {
 
         return {
           saved: true,
-          id: row?.id,
+          id: row.id,
           scope: effectiveScope,
           note: `Saved "${title.trim()}" to ${effectiveScope === "project" ? "this project's" : "global"} memory.`,
         };

@@ -24,7 +24,7 @@ import { dirname, join } from "node:path";
 import { and, asc, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { createApp } from "../src/server/app.js";
+import { createApp } from "./helpers.js";
 import { Cumulative, toolInput, toolName } from "../src/server/code/normalize.js";
 import {
   boundaryHolds,
@@ -313,6 +313,33 @@ describe("a coding turn", () => {
     expect(await assistantRows(threadId)).toHaveLength(2);
   });
 
+  it("starts the agent without the keys that are not its own", async () => {
+    // Claude Code runs a shell at `full`, and a shell prints its environment.
+    // Everything this process holds used to be inherited by it.
+    const names = ["OPENAI_API_KEY", "TAVILY_API_KEY", "GROQ_API_KEY", "ANTHROPIC_API_KEY"];
+    const before = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+    for (const name of names) process.env[name] = "sk-held-by-modeldock";
+    process.env.FAKE_CLAUDE_REPORT_ENV = [...names, "PATH"].join(",");
+
+    try {
+      const threadId = await newThread();
+      const stream = await turn(threadId, "What can you see?", "full");
+
+      // Its own vendor's key, and the ordinary environment, and nothing else.
+      expect(stream).toContain(
+        JSON.stringify(JSON.stringify(["ANTHROPIC_API_KEY", "PATH"])).slice(1, -1),
+      );
+      expect(stream).not.toContain("OPENAI_API_KEY");
+      expect(stream).not.toContain("TAVILY_API_KEY");
+    } finally {
+      delete process.env.FAKE_CLAUDE_REPORT_ENV;
+      for (const name of names) {
+        if (before[name] === undefined) delete process.env[name];
+        else process.env[name] = before[name];
+      }
+    }
+  });
+
   it("remembers the permission level chosen for the run", async () => {
     const threadId = await newThread();
     await turn(threadId, "Change something.", "edit");
@@ -431,6 +458,18 @@ describe("spawning through a Windows shim", () => {
 
   it("escapes an embedded quote rather than ending the token", () => {
     expect(quoteForCmd('say "hi"')).toBe('"say ""hi"""');
+  });
+
+  it("refuses what quoting cannot make safe, rather than passing it on looking quoted", () => {
+    // cmd expands %NAME% inside double quotes, and a line break ends the
+    // command — so these are not arguments by the time cmd has read them.
+    for (const value of ["%COMSPEC%", "a%PATH%b", "!x!", "one\ntwo & calc", "tail\r"]) {
+      expect(() => cmdLineFor("claude.cmd", ["--flag", value]), JSON.stringify(value)).toThrow(
+        /cmd\.exe/,
+      );
+    }
+    expect(() => cmdLineFor("C:\\tools\\100%\\claude.cmd", [])).toThrow(/cmd\.exe/);
+    expect(() => cmdLineFor("claude.cmd", ["--model", "sonnet"])).not.toThrow();
   });
 });
 

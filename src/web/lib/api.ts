@@ -7,6 +7,8 @@
  * environment" is the entire fix, and it should reach the screen intact.
  */
 
+import type { AgentKind, PermissionLevel } from "../../shared/types";
+
 export interface ConnectionView {
   id: string;
   name: string;
@@ -147,14 +149,16 @@ export interface ProjectStatus {
  * `ask` is not a further rung on the ladder — it is `full` with a stop before
  * each call — and not every agent can offer it, which is why `AgentView` says
  * which ones a given agent honours rather than the UI assuming.
+ *
+ * Declared in `shared/types.ts`, where the server reads the same union.
  */
-export type PermissionLevel = "read" | "edit" | "full" | "ask";
+export type { PermissionLevel };
 
 /** A coding agent found on this machine. Never carries a token, only `tokenSet`. */
 export interface AgentView {
   id: string;
   name: string;
-  kind: "opencode" | "claude_code" | "builtin";
+  kind: AgentKind;
   label: string;
   hint: string;
   installHint: string;
@@ -258,6 +262,30 @@ export interface WorkspaceView {
       hint: string;
     }[];
   };
+  search: {
+    provider: string | null;
+    baseUrl: string | null;
+    /** The variable's name; the value never leaves the server. */
+    apiKeyEnv: string | null;
+    /** True exactly when the web tools are offered to the model. */
+    active: boolean;
+    problem: string | null;
+    providers: {
+      id: string;
+      label: string;
+      needsBaseUrl: boolean;
+      needsKey: boolean;
+      defaultKeyEnv: string | null;
+    }[];
+  };
+  sandbox: {
+    enabled: boolean;
+    image: string | null;
+    network: boolean;
+    defaultImage: string;
+    state: "off" | "ready" | "unavailable";
+    problem: string | null;
+  };
 }
 
 export interface DiffLine {
@@ -302,6 +330,20 @@ export interface HandoffView {
 
 export class ApiError extends Error {}
 
+/**
+ * Told when the server answers 401.
+ *
+ * A 401 is not one call failing, it is every call failing: this browser does
+ * not hold the session cookie, and nothing on the page can fix that. So rather
+ * than each caller discovering it separately, the shell registers here once
+ * and replaces itself with the one sentence that says what to do.
+ */
+let signedOut: () => void = () => {};
+
+export function onSignedOut(listener: () => void): void {
+  signedOut = listener;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, {
     ...init,
@@ -310,6 +352,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       ...init?.headers,
     },
   });
+
+  if (response.status === 401) signedOut();
 
   const text = await response.text();
   const payload = text ? (JSON.parse(text) as unknown) : {};
@@ -468,7 +512,15 @@ export const api = {
     defaultModel?: string | null;
     imageConnectionId?: string | null;
     imageModel?: string | null;
+    searchProvider?: string | null;
+    searchBaseUrl?: string | null;
+    searchApiKeyEnv?: string | null;
+    sandboxEnabled?: boolean;
+    sandboxImage?: string | null;
+    sandboxNetwork?: boolean;
   }) => patch<WorkspaceView>("/workspace", body),
+  /** Downloads the sandbox image. The only time the sandbox uses the network. */
+  prepareSandbox: () => post<{ ok: true; runtime: string; image: string }>("/sandbox/prepare", {}),
 
   /**
    * The gateway, and what pointing each tool at it would change.

@@ -14,15 +14,7 @@
 import { getTableName } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 
-import {
-  codingAgents,
-  connections,
-  memories,
-  messages,
-  projects,
-  threads,
-  workspace,
-} from "../db/schema.js";
+import { codingAgents, connections, messages, projects, threads, workspace } from "../db/schema.js";
 
 interface Synced<T extends SQLiteTable> {
   table: T;
@@ -44,8 +36,15 @@ export const SYNCED = [
    * running code here. The row still travels, because threads and the workspace
    * point at it, and on the far side it reports that it has no script until
    * someone on that machine deliberately adds one.
+   *
+   * `baseUrl` and `apiKeyEnv` stay put for the same kind of reason. Together
+   * they say "send the value of this variable to this address", and both are
+   * read on this machine with this machine's keys. A paired device able to set
+   * them could point a connection at a server of its own and name any key held
+   * here. So a connection that needs an address or a non-default key arrives
+   * on the far side asking for one, exactly as a script does.
    */
-  synced(connections, ["script"]),
+  synced(connections, ["script", "baseUrl", "apiKeyEnv"]),
 
   /** `directory` is a path on the machine that set it. */
   synced(projects, ["directory"]),
@@ -55,11 +54,14 @@ export const SYNCED = [
    * `--resume` only works where `~/.claude` holds the session, so the id is
    * meaningless on another machine — ModelDock's own transcript is complete
    * regardless, which is the point of owning the store.
+   *
+   * `permission` is what a coding session is allowed to do to *this* machine's
+   * files and shell. It is a decision made at this keyboard; a level arriving
+   * by sync would let another device grant a thread here a shell.
    */
-  synced(threads, ["agentSessionId"]),
+  synced(threads, ["agentSessionId", "permission"]),
 
   synced(messages, []),
-  synced(memories, []),
 
   /**
    * Identity only. Every other column is the result of probing *this* box:
@@ -69,21 +71,32 @@ export const SYNCED = [
    * reports the agent as not installed and the Code entry point hides itself,
    * which is exactly right.
    */
-  synced(codingAgents, ["command", "args", "version", "baseUrl", "detected"]),
+  synced(codingAgents, ["command", "args", "version", "baseUrl", "detected", "authTokenEnv"]),
 
   /**
-   * Every column travels, and per-column merging is exactly what this row wants.
+   * The defaults travel, and per-column merging is exactly what this row wants.
    *
-   * The four settings on it are independent choices — a default model and an
-   * image model have nothing to do with each other — so setting one on each of
-   * two machines has to keep both. That is the ordinary merge rule doing its
-   * job, and the reason this is a row with columns rather than a blob.
+   * The four default settings on it are independent choices — a default model
+   * and an image model have nothing to do with each other — so setting one on
+   * each of two machines has to keep both. That is the ordinary merge rule
+   * doing its job, and the reason this is a row with columns rather than a blob.
    *
    * Both connection ids are safe to send because `connections` syncs whole and
-   * applies before this table does. There is no `directory`-shaped column here:
-   * nothing on this row describes the machine it was written on.
+   * applies before this table does.
+   *
+   * The search and sandbox columns stay put. They describe this machine — an
+   * address on its network, a container runtime it has — and they are security
+   * settings besides: a paired device must not be able to switch this one's
+   * sandbox off or point its searches somewhere else.
    */
-  synced(workspace, []),
+  synced(workspace, [
+    "searchProvider",
+    "searchBaseUrl",
+    "searchApiKeyEnv",
+    "sandboxEnabled",
+    "sandboxImage",
+    "sandboxNetwork",
+  ]),
 ] as const;
 
 /**
@@ -97,6 +110,13 @@ export const SYNCED = [
  * perfectly well with any file tool.
  *
  * `changelog` is the log itself.
+ *
+ * Memory is not in either list because it is no longer a table. It is a folder
+ * of files (`memory/store.ts`) and, by decision, does not travel between paired
+ * devices at all: the folder can be carried by any file tool, the same answer
+ * as for skills. A peer on a version that still has a `memories` table may go
+ * on sending its changes; `tableFor` does not know the name, so they are
+ * ignored like any other table this version has never heard of.
  */
 export const NOT_SYNCED = ["skills", "changelog"] as const;
 
@@ -138,7 +158,6 @@ export const APPLY_ORDER: readonly string[] = [
   "projects",
   "threads",
   "messages",
-  "memories",
 ];
 
 /** The columns of `table` that may cross to another device. */

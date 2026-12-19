@@ -11,6 +11,8 @@ import { useEffect, useState } from "react";
 
 import { api, type Check, type ConnectionView, type PeerView } from "../lib/api";
 import { HandoffPanel } from "./HandoffPanel";
+import { SandboxSettings } from "./SandboxSettings";
+import { WebSearchSettings } from "./WebSearchSettings";
 import { WorkspaceDefaults } from "./WorkspaceDefaults";
 
 export type Theme = "system" | "light" | "dark";
@@ -67,6 +69,10 @@ export function SettingsPanel({
       </section>
 
       <WorkspaceDefaults connections={connections} onChanged={onChanged} onCustom={onCustom} />
+
+      <WebSearchSettings />
+
+      <SandboxSettings />
 
       <HandoffPanel />
 

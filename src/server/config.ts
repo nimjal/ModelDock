@@ -5,6 +5,7 @@
  * inspected, or deleted as a unit. Nothing here is written anywhere else.
  */
 
+import { chmodSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -14,6 +15,27 @@ export const HOST = "127.0.0.1";
 /** `~/.modeldock`, overridable so tests never touch a real install. */
 export function modeldockHome(): string {
   return process.env.MODELDOCK_HOME ?? join(homedir(), ".modeldock");
+}
+
+/**
+ * Make sure the home directory exists, and that it is this account's alone.
+ *
+ * Conversations, memory and keys are all in here. Each secret file is already
+ * written 0600, but the directory itself used to be created with whatever the
+ * umask allowed — usually readable by every account on the machine, which is
+ * enough to list it and to read the database. `mode` only applies on creation,
+ * so an existing directory is tightened as well. Both are no-ops on Windows,
+ * where the profile directory it sits in does this job.
+ */
+export function ensureHome(): string {
+  const home = modeldockHome();
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  try {
+    chmodSync(home, 0o700);
+  } catch {
+    /* not ours to change — a shared or read-only location someone chose */
+  }
+  return home;
 }
 
 export function databasePath(): string {
@@ -48,6 +70,33 @@ export function approvalSecretPath(): string {
  */
 export function keysPath(): string {
   return join(modeldockHome(), "keys.env");
+}
+
+/**
+ * The secret a browser must present before `/api` answers it.
+ *
+ * Beside the database for the same reason as the two files above, and stable
+ * across restarts so a browser that signed in yesterday is still signed in
+ * today. See `session.ts`.
+ */
+export function sessionTokenPath(): string {
+  return join(modeldockHome(), "session.token");
+}
+
+/**
+ * The folder of Markdown files that is memory.
+ *
+ * Under the home directory rather than inside a project's own checkout, even
+ * for project-scoped memory: everything in here is injected into system
+ * prompts, and a cloned repository is not a trusted author of those.
+ */
+export function memoryRoot(): string {
+  return join(modeldockHome(), "memory");
+}
+
+/** Where a migration leaves a copy of what it is about to remove from the database. */
+export function backupsPath(): string {
+  return join(modeldockHome(), "backups");
 }
 
 export function resolvePort(): number {

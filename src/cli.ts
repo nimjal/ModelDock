@@ -23,7 +23,9 @@ import { db } from "./server/db/index.js";
 import { loadKeys } from "./server/keys.js";
 import { stopAllRuns } from "./server/routes/code.js";
 import { runChecks } from "./server/routes/health.js";
+import { cleanupAtStartup } from "./server/sandbox/workspace.js";
 import { seedIfEmpty } from "./server/seed.js";
+import { sessionUrl } from "./server/session.js";
 
 const WEB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "web");
 
@@ -267,6 +269,8 @@ async function main(): Promise<number> {
   }
 
   const app = createApp({ port: options.port });
+  // Containers and scratch directories a killed run left behind. Not awaited.
+  cleanupAtStartup(db());
 
   const server = serve({
     fetch: (request) => {
@@ -281,8 +285,12 @@ async function main(): Promise<number> {
     port: options.port,
   });
 
-  const url = `http://${HOST}:${options.port}`;
-  console.log(`ModelDock on ${url} — loopback only, Ctrl-C to stop`);
+  // The link is the sign-in: it carries the session secret once and the server
+  // trades it for a cookie. Printed as well as opened, so `--no-open`, a second
+  // browser, or a browser that was not the default can still get in.
+  const url = sessionUrl(`http://${HOST}:${options.port}`);
+  console.log(`ModelDock on http://${HOST}:${options.port} — loopback only, Ctrl-C to stop`);
+  console.log(`\nOpen this link to sign this browser in:\n\n  ${url}\n`);
   if (options.openBrowser) await open(url);
 
   return await new Promise<number>((resolveExit) => {

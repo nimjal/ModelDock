@@ -1,10 +1,12 @@
 /**
- * The workspace's own two settings: where a chat starts, and what draws.
+ * The workspace's own settings: where a chat starts, what draws, and the two
+ * optional tools — web search and the sandbox.
  *
- * Both are a connection id plus an optional model, and both report enough for
- * the screen to explain itself without a second round trip — which connection
- * was resolved, whether it can actually run, and which connections are even
- * eligible to be picked for images.
+ * The first two are a connection id plus an optional model. All four report
+ * enough for the screen to explain itself without a second round trip — which
+ * connection was resolved, whether it can actually run, which connections are
+ * even eligible to be picked for images, and for a tool that is switched on
+ * but cannot run, the sentence saying why.
  *
  * Nothing here touches a key, the same as everywhere else: the client sends
  * ids, and readiness is computed server-side from the environment.
@@ -17,8 +19,11 @@ import { db, type Db } from "../db/index.js";
 import { connections, type Connection } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { IMAGE_KIND_LIST, canGenerateImages, imageKindFor } from "../images/catalog.js";
+import { KeyError, checkName } from "../keys.js";
 import { checkConnection } from "../providers/registry.js";
+import { DEFAULT_IMAGE, checkImageName, sandboxMode } from "../sandbox/registry.js";
 import { inspectScript } from "../scripts/runtime.js";
+import { SEARCH_PROVIDER_LIST, isSearchProvider, searchProblem } from "../search/registry.js";
 import { chatDefault, imageEngine, updateWorkspace, workspaceRow } from "../workspace.js";
 
 export const workspaceRoutes = new Hono();
@@ -84,6 +89,8 @@ async function present(database: Db) {
   const resolved = await chatDefault(database);
   const resolvedConnection = rows.find((item) => item.id === resolved.connectionId);
   const engine = await imageEngine(database);
+  const sandbox = await sandboxMode(database);
+  const problem = searchProblem(row);
 
   return {
     defaults: {
@@ -109,7 +116,52 @@ async function present(database: Db) {
       eligible: await eligible(rows),
       kinds: IMAGE_KIND_LIST,
     },
+    search: {
+      provider: row.searchProvider,
+      baseUrl: row.searchBaseUrl,
+      /** The variable's name. Its value is never read here, let alone sent. */
+      apiKeyEnv: row.searchApiKeyEnv,
+      /** True exactly when `web_search` and `fetch_url` are offered to the model. */
+      active: Boolean(row.searchProvider) && !problem,
+      problem,
+      providers: SEARCH_PROVIDER_LIST,
+    },
+    sandbox: {
+      enabled: row.sandboxEnabled,
+      image: row.sandboxImage,
+      network: row.sandboxNetwork,
+      defaultImage: DEFAULT_IMAGE,
+      /** `off`, `ready`, or `unavailable` — the last with `problem` set. */
+      state: sandbox.state,
+      problem: sandbox.state === "unavailable" ? sandbox.problem : null,
+    },
   };
+}
+
+/** An http(s) address with nothing after the path, or a 400 that says so. */
+function checkBaseUrl(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw new HttpError(400, "That is not an address. It should look like http://localhost:8888.");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new HttpError(400, "The address has to start with http:// or https://.");
+  }
+  if (url.username || url.password) {
+    throw new HttpError(400, "Leave the user name and password out of the address.");
+  }
+
+  // Query and fragment are dropped rather than refused: the provider appends
+  // its own path and query, and anything left here would only corrupt them.
+  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+}
+
+/** A flag that has to be a real boolean — `"false"` being truthy is the bug to avoid. */
+function checkFlag(name: string, value: unknown): boolean {
+  if (typeof value !== "boolean") throw new HttpError(400, `${name} has to be true or false.`);
+  return value;
 }
 
 /**
@@ -142,6 +194,12 @@ workspaceRoutes.patch("/workspace", async (c) => {
     defaultModel?: string | null;
     imageConnectionId?: string | null;
     imageModel?: string | null;
+    searchProvider?: string | null;
+    searchBaseUrl?: string | null;
+    searchApiKeyEnv?: string | null;
+    sandboxEnabled?: boolean;
+    sandboxImage?: string | null;
+    sandboxNetwork?: boolean;
   }>();
 
   const database = db();
@@ -177,6 +235,45 @@ workspaceRoutes.patch("/workspace", async (c) => {
     changes.imageConnectionId = row?.id ?? null;
   }
   if ("imageModel" in body) changes.imageModel = body.imageModel?.trim() || null;
+
+  if ("searchProvider" in body) {
+    const provider = body.searchProvider || null;
+    if (provider !== null && !isSearchProvider(provider)) {
+      throw new HttpError(400, `"${provider}" is not a search provider.`);
+    }
+    changes.searchProvider = provider;
+  }
+  if ("searchBaseUrl" in body) {
+    changes.searchBaseUrl = body.searchBaseUrl?.trim() ? checkBaseUrl(body.searchBaseUrl) : null;
+  }
+  if ("searchApiKeyEnv" in body) {
+    // Only ever a name. `checkName` is the same gate a saved key's name passes,
+    // so this cannot be pointed at a variable the app refuses to manage.
+    try {
+      changes.searchApiKeyEnv = body.searchApiKeyEnv?.trim()
+        ? checkName(body.searchApiKeyEnv)
+        : null;
+    } catch (error) {
+      if (error instanceof KeyError) throw new HttpError(400, error.message);
+      throw error;
+    }
+  }
+
+  if ("sandboxEnabled" in body) {
+    changes.sandboxEnabled = checkFlag("sandboxEnabled", body.sandboxEnabled);
+  }
+  if ("sandboxNetwork" in body) {
+    changes.sandboxNetwork = checkFlag("sandboxNetwork", body.sandboxNetwork);
+  }
+  if ("sandboxImage" in body) {
+    // The name becomes an argument to a container runtime, so it is checked
+    // here, where a bad one can be refused in a sentence.
+    try {
+      changes.sandboxImage = body.sandboxImage?.trim() ? checkImageName(body.sandboxImage) : null;
+    } catch (error) {
+      throw new HttpError(400, error instanceof Error ? error.message : "Not an image name.");
+    }
+  }
 
   await updateWorkspace(database, changes);
 

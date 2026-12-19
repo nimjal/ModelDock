@@ -12,6 +12,7 @@ import { db } from "../db/index.js";
 import { messages, projects, threads } from "../db/schema.js";
 import { bury, patch, put, stamp } from "../db/write.js";
 import { HttpError } from "../errors.js";
+import { removeScratch } from "../sandbox/workspace.js";
 import { chatDefault } from "../workspace.js";
 
 export const threadRoutes = new Hono();
@@ -171,5 +172,11 @@ threadRoutes.delete("/threads/:id", async (c) => {
   const row = bury(db(), threads, id);
 
   if (!row) throw new HttpError(404, `No thread ${id}`);
+
+  // The row is kept, because a conversation can be regretted; the files a
+  // model wrote while computing something cannot, and would otherwise stay on
+  // disk with no thread to find them by. Failing to remove them is not a
+  // reason to report the delete as failed.
+  await removeScratch(id).catch(() => {});
   return c.json({ ok: true });
 });

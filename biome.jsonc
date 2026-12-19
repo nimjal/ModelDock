@@ -1,11 +1,10 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.7/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.7/schema.json",
   "files": {
     "includes": [
       "**",
       "!**/dist",
       "!**/coverage",
-      "!**/drizzle",
       "!**/node_modules",
       "!**/package-lock.json",
       // Per-machine agent config, written by tools rather than by hand and

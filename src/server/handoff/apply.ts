@@ -78,7 +78,10 @@ export async function applyHandoff(
   const backupPath = await backup(plan.path);
 
   await mkdir(dirname(plan.path), { recursive: true });
-  await writeFile(plan.path, plan.proposed, "utf8");
+  // The file now holds the gateway token. `mode` only applies when the file is
+  // created, so a config that already exists keeps the permissions its owner
+  // gave it, and one this creates is readable by this account alone.
+  await writeFile(plan.path, plan.proposed, { encoding: "utf8", mode: 0o600 });
 
   return { plan: await planHandoff(db, kind, port), backupPath };
 }
@@ -155,7 +158,7 @@ export async function revertHandoff(
   }
 
   const next = withoutHandoff(kind, config);
-  await writeFile(path, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  await writeFile(path, `${JSON.stringify(next, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
 
   return { plan: await planHandoff(db, kind, port), backupPath: null };
 }

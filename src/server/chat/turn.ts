@@ -80,18 +80,6 @@ export async function connectionForThread(threadId: string) {
   return { thread, connection: fallback };
 }
 
-/** Fetch a thread, or 404. Used by the Code route, which picks its own engine. */
-export async function requireThread(threadId: string) {
-  const [thread] = await db()
-    .select()
-    .from(threads)
-    .where(and(eq(threads.id, threadId), isNull(threads.deletedAt)))
-    .limit(1);
-
-  if (!thread) throw new HttpError(404, `No thread ${threadId}`);
-  return thread;
-}
-
 /**
  * Give an untitled thread a name from its first message.
  *

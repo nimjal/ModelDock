@@ -30,7 +30,7 @@ const store = () => createDb(":memory:");
  * fixture with no key would resolve to null everywhere and every assertion
  * below would pass for the wrong reason.
  */
-const KEY_ENV = "MODELDOCK_TEST_WORKSPACE_KEY";
+const KEY_ENV = "TEST_WORKSPACE_KEY";
 process.env[KEY_ENV] = "test-key";
 
 const connection = (

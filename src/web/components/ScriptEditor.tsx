@@ -32,6 +32,7 @@ import {
   type ScriptTemplate,
   type ScriptTrial,
 } from "../lib/api";
+import { Field } from "./Field";
 import { ModelPicker } from "./ModelPicker";
 
 export interface ScriptDraft {
@@ -415,6 +416,7 @@ export function ScriptEditor({
             value={draft.name}
             onChange={(name) => update({ name })}
             placeholder="What to call it"
+            spellCheck={false}
           />
         </div>
         <Field
@@ -423,6 +425,7 @@ export function ScriptEditor({
           onChange={(baseUrl) => update({ baseUrl })}
           placeholder="Optional: the script can hard-code one"
           mono
+          spellCheck={false}
         />
         <Field
           label="API key variable"
@@ -430,6 +433,7 @@ export function ScriptEditor({
           onChange={(apiKeyEnv) => update({ apiKeyEnv })}
           placeholder="Optional, e.g. MY_API_KEY"
           mono
+          spellCheck={false}
         />
       </div>
 
@@ -730,42 +734,5 @@ function Label({ children }: { children: React.ReactNode }) {
     >
       {children}
     </span>
-  );
-}
-
-function Field({
-  label,
-  value,
-  onChange,
-  placeholder,
-  mono,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  placeholder?: string;
-  mono?: boolean;
-}) {
-  return (
-    <label className="mb-2.5 block">
-      <span
-        className="block text-[0.6875rem] font-medium uppercase tracking-wider"
-        style={{ color: "var(--ink-3)" }}
-      >
-        {label}
-      </span>
-      <input
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={placeholder}
-        spellCheck={false}
-        className="mt-1 w-full rounded-[var(--radius-sm)] border px-2.5 py-1.5 text-[0.8125rem] outline-none placeholder:text-[var(--ink-3)]"
-        style={{
-          borderColor: "var(--line)",
-          background: "var(--paper)",
-          fontFamily: mono ? "var(--font-mono)" : undefined,
-        }}
-      />
-    </label>
   );
 }

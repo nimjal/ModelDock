@@ -35,7 +35,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { createApp } from "../src/server/app.js";
+import { createApp } from "./helpers.js";
 import type { Connection } from "../src/server/db/schema.js";
 import { resolveImageModel } from "../src/server/images/registry.js";
 import { listModels } from "../src/server/providers/models.js";
@@ -536,9 +536,9 @@ describe("a script connection", () => {
   });
 
   it("treats a key variable it names as a key it needs", () => {
-    delete process.env.MODELDOCK_TEST_SCRIPT_KEY;
-    expect(checkConnection(row({ apiKeyEnv: "MODELDOCK_TEST_SCRIPT_KEY" })).problem).toMatch(
-      /MODELDOCK_TEST_SCRIPT_KEY is not set/,
+    delete process.env.TEST_SCRIPT_KEY;
+    expect(checkConnection(row({ apiKeyEnv: "TEST_SCRIPT_KEY" })).problem).toMatch(
+      /TEST_SCRIPT_KEY is not set/,
     );
     expect(checkConnection(row()).ok).toBe(true);
   });

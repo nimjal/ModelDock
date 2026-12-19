@@ -16,6 +16,8 @@ understanding that before `1.0.0`, `0.x` releases can include breaking changes.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-10-02
+
 ### Added
 
 - **Custom engines, as scripts.** A connection can be a short JavaScript module
@@ -30,6 +32,11 @@ understanding that before `1.0.0`, `0.x` releases can include breaking changes.
 - **The image model in Settings is a picker.** It lists what the chosen
   connection can draw with, image models first, where it used to be a text
   field.
+
+## [0.1.1] - 2026-08-20
+
+### Added
+
 - **A default model for every new chat.** A workspace-wide default connection
   and model, stamped onto a thread when it is created rather than resolved at
   the first turn — so the berth names the right engine the moment a chat opens
@@ -45,7 +52,7 @@ understanding that before `1.0.0`, `0.x` releases can include breaking changes.
   and `toModelOutput` keeps their bytes out of the context window on every
   subsequent turn.
 - **A local model gateway on `/v1`.** Every model from every configured
-  connection, exported on one loopback endpoint in *both* wire protocols —
+  connection, exported on one loopback endpoint in _both_ wire protocols —
   OpenAI's `/v1/chat/completions` and Anthropic's `/v1/messages`, plus
   `/v1/models` — with tool calls and streaming passed through. Models are named
   `<connection>/<model>`. Tools are declared but never executed here: the caller

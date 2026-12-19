@@ -2,11 +2,14 @@
  * ModelDock's memory, offered to everything else.
  *
  * This is the part that makes ModelDock a substrate rather than another chat
- * window. The same rows the UI shows and the chat route injects are exposed
+ * window. The same files the UI shows and the chat route injects are exposed
  * over MCP on stdio, so Claude Code, OpenCode, Cursor or anything else that
  * speaks the protocol reads and writes the *same* memory. Nobody has to be
- * inside ModelDock for ModelDock to be useful, and the store stays the one
+ * inside ModelDock for ModelDock to be useful, and the folder stays the one
  * place these facts live.
+ *
+ * This runs as its own process beside the app, which is why `memory/store.ts`
+ * keeps no cache: both write the folder and neither is told when the other does.
  *
  * Add to Claude Code with:
  *   claude mcp add modeldock -- npx modeldock mcp
@@ -14,16 +17,21 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { and, desc, eq, isNull, like, or } from "drizzle-orm";
+import { and, desc, eq, isNull, or } from "drizzle-orm";
 import { z } from "zod";
 
-import { db } from "../db/index.js";
-import { memories, projects } from "../db/schema.js";
-import { put } from "../db/write.js";
+import { db, type Db } from "../db/index.js";
+import { projects } from "../db/schema.js";
+import { byPriority, createMemory, listMemories } from "../memory/store.js";
 
-export async function startMcpServer(): Promise<void> {
+/**
+ * The server and its tools, not yet connected to anything.
+ *
+ * Separate from `startMcpServer` so a test can attach an in-process transport
+ * instead of this process's stdio.
+ */
+export function buildMcpServer(database: Db = db()): McpServer {
   const server = new McpServer({ name: "modeldock", version: "0.1.0" });
-  const database = db();
 
   server.registerTool(
     "search_memory",
@@ -43,23 +51,9 @@ export async function startMcpServer(): Promise<void> {
     async ({ query, project, limit }) => {
       const projectId = project ? await findProjectId(project) : null;
 
-      const scope = projectId
-        ? or(eq(memories.scope, "global"), eq(memories.projectId, projectId))
-        : eq(memories.scope, "global");
-
-      const where = [isNull(memories.deletedAt), scope];
-      if (query.trim()) {
-        const pattern = `%${query.trim()}%`;
-        where.push(or(like(memories.title, pattern), like(memories.body, pattern))!);
-      }
-
-      const rows = await database
-        .select()
-        .from(memories)
-        .where(and(...where))
-        .orderBy(desc(memories.pinned), desc(memories.updatedAt))
-        .limit(limit)
-        .all();
+      const found = listMemories({ scope: "global", query });
+      if (projectId) found.push(...listMemories({ projectId, query }));
+      const rows = found.sort(byPriority).slice(0, limit);
 
       if (rows.length === 0) {
         return { content: [{ type: "text", text: "No memories match." }] };
@@ -103,7 +97,7 @@ export async function startMcpServer(): Promise<void> {
         };
       }
 
-      put(database, memories, {
+      createMemory({
         scope: projectId ? "project" : "global",
         projectId,
         kind,
@@ -162,6 +156,12 @@ export async function startMcpServer(): Promise<void> {
       .limit(1);
     return row?.id ?? null;
   }
+
+  return server;
+}
+
+export async function startMcpServer(): Promise<void> {
+  const server = buildMcpServer();
 
   // stdout is the protocol channel, so nothing else may be written to it.
   const transport = new StdioServerTransport();

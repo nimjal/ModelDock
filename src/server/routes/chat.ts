@@ -44,9 +44,15 @@ import { imageTools } from "../images/tools.js";
 import { buildSystemPrompt } from "../memory/inject.js";
 import { imageEngine } from "../workspace.js";
 import { memoryTools } from "../memory/tools.js";
+import { sandboxMode } from "../sandbox/registry.js";
+import { codeTools } from "../sandbox/tools.js";
+import { searchEngine } from "../search/registry.js";
+import { webReplayTools, webTools } from "../search/tools.js";
+import { knownUrls } from "../search/urls.js";
 import { skillTools } from "../skills/tools.js";
 import { ConnectionError, resolveModel } from "../providers/registry.js";
 import { HttpError } from "../errors.js";
+import { guardedDownload } from "../net/download.js";
 
 export const chatRoutes = new Hono();
 
@@ -118,12 +124,44 @@ chatRoutes.post("/chat", async (c) => {
   // gets from Cowork above.
   const drawing = await imageEngine(database);
 
+  // The two optional tools, each offered only when it can actually run — the
+  // same treatment as drawing. A sandbox that was asked for and is unavailable
+  // is simply not offered here: chat never had a way to run code, so there is
+  // nothing to fall back to and nothing to refuse.
+  const search = await searchEngine(database);
+  const sandbox = await sandboxMode(database);
+
+  // Whether this turn has read anything from the web. `remember` asks, because
+  // a page that can talk the model into saving a memory has written itself
+  // into every future conversation — so once web content is in the turn, the
+  // model cannot save.
+  let readWeb = false;
+
   const tools = {
-    ...memoryTools({ db: database, projectId: thread.projectId, threadId }),
+    ...memoryTools({
+      db: database,
+      projectId: thread.projectId,
+      threadId,
+      readWeb: () => readWeb,
+    }),
     ...skillTools({ db: database, projectId: thread.projectId }),
     ...(root ? fileTools({ root }) : {}),
     ...(drawing ? imageTools({ engine: drawing }) : {}),
+    ...(search
+      ? webTools({
+          engine: search,
+          allowed: knownUrls(history),
+          onUse: () => {
+            readWeb = true;
+          },
+        })
+      : {}),
+    ...(sandbox.state === "ready" ? codeTools({ sandbox: sandbox.sandbox, threadId }) : {}),
   };
+
+  // Tools that take several calls before there is anything to say: files
+  // (list, search, read), the web (search, open, open) and code (run, fix, run).
+  const multiStep = Boolean(root || search || sandbox.state === "ready");
 
   const result = streamText({
     model,
@@ -133,13 +171,25 @@ chatRoutes.post("/chat", async (c) => {
     // it is the only thing keeping a megabyte of generated-image base64 out of
     // the context window every time a conversation with a picture in it is
     // replayed from the store. See the note in `images/tools.ts`.
-    messages: await convertToModelMessages(toUiMessages(history), { tools }),
+    //
+    // The web tools are included here even when search is off, for the same
+    // reason: results already in the thread have to stay marked as web content
+    // after the setting that produced them is gone.
+    messages: await convertToModelMessages(toUiMessages(history), {
+      tools: search ? tools : { ...webReplayTools(), ...tools },
+    }),
     tools,
     // The assistant should be able to save a memory and then keep talking,
     // rather than ending its turn on the tool call. With file tools in play a
     // list→search→read→answer loop spends four steps before any prose, so the
-    // budget has to be larger when there is a directory attached.
-    stopWhen: stepCountIs(root ? 12 : 6),
+    // budget has to be larger when a tool of that kind is on offer.
+    stopWhen: stepCountIs(multiStep ? 12 : 6),
+    // A linked file is fetched on this machine, so it goes through the guard.
+    experimental_download: guardedDownload,
+    // The browser aborting the fetch is the Stop button. Without this the
+    // model call and any tool it started carry on unobserved — and for
+    // `run_code` that means a container left running until its own timeout.
+    abortSignal: c.req.raw.signal,
   });
 
   return createUIMessageStreamResponse({

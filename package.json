@@ -47,14 +47,14 @@
     "build:web": "vite build",
     "build:server": "tsx scripts/build-server.ts",
     "start": "node dist/cli.js",
-    "verify": "npm ci --dry-run && npm run lint && npm run typecheck && npm test && npm run build",
+    "smoke": "node dist/cli.js --help",
+    "verify": "npm ci --dry-run && npm run lint && npm run typecheck && npm test && npm run build && npm run smoke",
     "test": "vitest run",
     "test:watch": "vitest",
     "coverage": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "db:generate": "drizzle-kit generate",
     "prepack": "npm run build"
   },
   "dependencies": {
@@ -66,7 +66,7 @@
     "@modelcontextprotocol/sdk": "^1.30.0",
     "@opencode-ai/sdk": "^1.18.15",
     "ai": "^7.0.66",
-    "better-sqlite3": "^12.11.1",
+    "better-sqlite3": "^13.1.1",
     "drizzle-orm": "^0.45.2",
     "hono": "^4.13.1",
     "open": "^11.0.1",
@@ -74,8 +74,9 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@ai-sdk/provider": "^4.0.38",
     "@ai-sdk/react": "^4.0.69",
-    "@biomejs/biome": "2.6.6",
+    "@biomejs/biome": "2.6.7",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.3.0",
     "@fontsource-variable/newsreader": "^5.3.0",
@@ -88,9 +89,7 @@
     "@vitest/coverage-v8": "^5.0.0",
     "cmdk": "^1.1.1",
     "concurrently": "^10.0.5",
-    "drizzle-kit": "^0.31.10",
     "esbuild": "^0.28.2",
-    "lucide-react": "^1.30.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-markdown": "^10.1.0",
@@ -102,12 +101,10 @@
     "vitest": "^5.0.1"
   },
   "allowScripts": {
-    "better-sqlite3@12.11.1": true,
+    "better-sqlite3@13.1.1": true,
     "esbuild": false
   },
   "overrides": {
-    "@esbuild-kit/core-utils": {
-      "esbuild": "^0.25.12"
-    }
+    "cross-spawn": "^7.1.2"
   }
 }

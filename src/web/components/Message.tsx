@@ -234,10 +234,13 @@ function ToolCall({ part, onApprove }: { part: Part; onApprove?: Approve }) {
 
   if (name === "remember") {
     const input = part.input as { title?: string } | undefined;
+    // The tool can decline — it does after the turn has read from the web — and
+    // "Saved" over something that was not would be the one lie this line could tell.
+    const refused = done && Boolean((part.output as { error?: string } | undefined)?.error);
     return (
       <p className="mb-2 text-[0.8125rem]" style={{ color: "var(--ink-2)" }}>
         <span style={{ color: "var(--ink-3)" }}>
-          {done ? "Saved to memory" : "Saving to memory"}
+          {refused ? "Not saved to memory" : done ? "Saved to memory" : "Saving to memory"}
         </span>
         {input?.title ? ` — ${input.title}` : ""}
       </p>
@@ -349,13 +352,30 @@ function detail(part: Part): string | null {
 
 /**
  * The one detail worth showing about a tool call: which file, which pattern,
- * which command. Enough to follow along without expanding anything — a
+ * which command, which search, which page. Enough to follow along without expanding anything — a
  * transcript of bare tool names reads as noise, and a transcript of full
  * payloads stops being a conversation.
  */
 function subject(part: Part): string | null {
-  const input = part.input as { path?: string; pattern?: string; command?: string } | undefined;
-  const value = input?.path ?? input?.pattern ?? input?.command;
+  const input = part.input as
+    | {
+        path?: string;
+        pattern?: string;
+        command?: string;
+        query?: string;
+        url?: string;
+        code?: string;
+      }
+    | undefined;
+  // Code is shown by its first line: the rest is in the transcript's record,
+  // and a whole script on the status line would bury the conversation.
+  const value =
+    input?.path ??
+    input?.pattern ??
+    input?.command ??
+    input?.query ??
+    input?.url ??
+    input?.code?.trim().split("\n")[0];
   if (typeof value !== "string" || !value) return null;
   return value.length > 48 ? `${value.slice(0, 47)}…` : value;
 }

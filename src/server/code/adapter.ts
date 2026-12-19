@@ -15,6 +15,8 @@ import type { PermissionLevel } from "./permissions.js";
 
 export interface RunContext {
   agent: CodingAgent;
+  /** The thread this run belongs to, for anything kept per conversation. */
+  threadId: string;
   /** Already resolved through `projectRoot`. The agent runs here and nowhere else. */
   root: string;
   /**

@@ -42,7 +42,7 @@ export interface ImageKindSpec {
  * values or absent, and there is no third state where it is listed but marked
  * unsupported.
  */
-export const IMAGE_KINDS: Partial<Record<ConnectionKind, ImageKindSpec>> = {
+const IMAGE_KINDS: Partial<Record<ConnectionKind, ImageKindSpec>> = {
   openai: {
     kind: "openai",
     defaultModel: "gpt-image-1",

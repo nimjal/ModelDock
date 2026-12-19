@@ -14,14 +14,15 @@ import { and, count, desc, eq, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { db } from "../db/index.js";
-import { memories, projects, threads } from "../db/schema.js";
+import { projects, threads } from "../db/schema.js";
 import { patch, patchWhere, put, stamp } from "../db/write.js";
 import { HttpError } from "../errors.js";
 import { projectRoot } from "../files/boundary.js";
+import { countByProject } from "../memory/store.js";
 
 export const projectRoutes = new Hono();
 
-export function slugify(name: string): string {
+function slugify(name: string): string {
   return (
     name
       .toLowerCase()
@@ -68,15 +69,9 @@ projectRoutes.get("/projects", async (c) => {
     .groupBy(threads.projectId)
     .all();
 
-  const memoryCounts = await database
-    .select({ projectId: memories.projectId, total: count() })
-    .from(memories)
-    .where(and(isNull(memories.deletedAt), eq(memories.scope, "project")))
-    .groupBy(memories.projectId)
-    .all();
-
   const threadsBy = new Map(threadCounts.map((row) => [row.projectId, row.total]));
-  const memoriesBy = new Map(memoryCounts.map((row) => [row.projectId, row.total]));
+  // Memory is files, so its counts come from the folder rather than a query.
+  const memoriesBy = countByProject();
 
   return c.json({
     projects: rows.map((row) => ({

@@ -19,7 +19,8 @@ import type { UIMessageStreamWriter } from "ai";
 
 import { AgentError, type CodingAgentAdapter, type RunContext, type RunResult } from "./adapter.js";
 import { chunk, Cumulative, OpenParts, toolInput, toolName } from "./normalize.js";
-import { permissionForOpenCode, type ExternalLevel } from "./permissions.js";
+import { credentialProblem } from "../keys.js";
+import { permissionForOpenCode, toolsForOpenCode, type ExternalLevel } from "./permissions.js";
 
 /**
  * What a running server was configured with.
@@ -118,6 +119,11 @@ export const opencodeAdapter: CodingAgentAdapter = {
       baseUrl = (await ensureServer(agent.command, permission, skillIndex)).url;
     }
 
+    // The named variable's value is sent to `baseUrl`, so the name is held to
+    // the rule every other key name is — see `credentialProblem`.
+    const tokenProblem = agent.authTokenEnv ? credentialProblem(agent.authTokenEnv) : null;
+    if (tokenProblem) throw new AgentError(tokenProblem);
+
     const token = agent.authTokenEnv ? process.env[agent.authTokenEnv] : undefined;
 
     const client = createOpencodeClient({
@@ -139,6 +145,9 @@ export const opencodeAdapter: CodingAgentAdapter = {
         sessionID: session.id,
         directory: root,
         parts: [{ type: "text", text: skillIndex ? `${skillIndex}\n\n${prompt}` : prompt }],
+        // Sent with every prompt, so the level holds on a server ModelDock did
+        // not start and could not configure. See `toolsForOpenCode`.
+        tools: toolsForOpenCode(permission),
       } as never)
       .catch((error: Error) => {
         writer.write(chunk.error(error.message));

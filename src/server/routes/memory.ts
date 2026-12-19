@@ -1,44 +1,41 @@
 /**
  * Memory as a first-class surface.
  *
- * These are the same rows the MCP server exposes and the same rows
+ * These are the same files the MCP server exposes and the same files
  * `buildSystemPrompt` injects, so what someone sees on the Memory screen is
  * exactly what the model is being told — no hidden second store, and no way
- * for the two to drift.
+ * for the two to drift. They are also the same files the person can open in an
+ * editor, which is why nothing here assumes it was the last to write one.
  */
 
-import { and, desc, eq, isNull, like, or } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { db } from "../db/index.js";
-import { memories } from "../db/schema.js";
-import { patch, patchWhere, put, stamp } from "../db/write.js";
 import { HttpError } from "../errors.js";
 import { loadMemories, renderMemoryBlock } from "../memory/inject.js";
+import {
+  createMemory,
+  isMemoryId,
+  listMemories,
+  removeMemory,
+  updateMemory,
+  type MemoryChanges,
+} from "../memory/store.js";
 
 export const memoryRoutes = new Hono();
 
 memoryRoutes.get("/memories", async (c) => {
   const scope = c.req.query("scope");
   const projectId = c.req.query("projectId");
-  const search = c.req.query("q")?.trim();
+  const query = c.req.query("q");
 
-  const where = [isNull(memories.deletedAt)];
-  if (scope === "global") where.push(eq(memories.scope, "global"));
-  if (projectId) where.push(eq(memories.projectId, projectId));
-  if (search) {
-    const pattern = `%${search}%`;
-    where.push(or(like(memories.title, pattern), like(memories.body, pattern))!);
-  }
-
-  const rows = await db()
-    .select()
-    .from(memories)
-    .where(and(...where))
-    .orderBy(desc(memories.pinned), desc(memories.updatedAt))
-    .all();
-
-  return c.json({ memories: rows });
+  return c.json({
+    memories: listMemories({
+      scope: scope === "global" ? "global" : undefined,
+      projectId: projectId || undefined,
+      query,
+    }),
+  });
 });
 
 /**
@@ -64,22 +61,27 @@ memoryRoutes.post("/memories", async (c) => {
     pinned?: boolean;
   }>();
 
-  const title = body.title?.trim();
+  const title = typeof body.title === "string" ? body.title.trim() : "";
   if (!title) throw new HttpError(400, "A memory needs a title.");
 
   const scope = body.scope === "project" && body.projectId ? "project" : "global";
+  // The project id becomes a directory name, so it is refused here with a
+  // reason rather than surfacing as a failed write.
+  if (scope === "project" && !isMemoryId(body.projectId)) {
+    throw new HttpError(400, "That is not a project id.");
+  }
 
-  const row = put(db(), memories, {
+  const memory = createMemory({
     scope,
-    projectId: scope === "project" ? body.projectId! : null,
-    kind: body.kind ?? "fact",
+    projectId: scope === "project" ? body.projectId : null,
+    kind: body.kind,
     title,
-    body: body.body?.trim() ?? "",
+    body: typeof body.body === "string" ? body.body : "",
     sourceThreadId: body.sourceThreadId ?? null,
-    pinned: body.pinned ?? false,
+    pinned: body.pinned === true,
   });
 
-  return c.json({ memory: row }, 201);
+  return c.json({ memory }, 201);
 });
 
 memoryRoutes.patch("/memories/:id", async (c) => {
@@ -91,24 +93,20 @@ memoryRoutes.patch("/memories/:id", async (c) => {
     pinned?: boolean;
   }>();
 
-  const changes: Record<string, unknown> = {};
-  if (body.title !== undefined) changes.title = body.title.trim();
-  if (body.body !== undefined) changes.body = body.body.trim();
-  if (body.kind !== undefined) changes.kind = body.kind;
-  if (body.pinned !== undefined) changes.pinned = body.pinned;
+  const changes: MemoryChanges = {};
+  if (typeof body.title === "string") changes.title = body.title.trim();
+  if (typeof body.body === "string") changes.body = body.body.trim();
+  if (typeof body.kind === "string") changes.kind = body.kind;
+  if (typeof body.pinned === "boolean") changes.pinned = body.pinned;
 
-  const row = patch(db(), memories, id, changes);
-  if (!row) throw new HttpError(404, `No memory ${id}`);
+  const memory = updateMemory(id, changes);
+  if (!memory) throw new HttpError(404, `No memory ${id}`);
 
-  return c.json({ memory: row });
+  return c.json({ memory });
 });
 
 memoryRoutes.delete("/memories/:id", async (c) => {
   const id = c.req.param("id");
-  const [row] = patchWhere(db(), memories, and(eq(memories.id, id), isNull(memories.deletedAt))!, {
-    deletedAt: stamp(),
-  });
-
-  if (!row) throw new HttpError(404, `No memory ${id}`);
+  if (!removeMemory(id)) throw new HttpError(404, `No memory ${id}`);
   return c.json({ ok: true });
 });

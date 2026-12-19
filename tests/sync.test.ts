@@ -18,17 +18,12 @@
  */
 
 import { join } from "node:path";
+import Database from "better-sqlite3";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { createDb, type Db } from "../src/server/db/index.js";
-import {
-  codingAgents,
-  connections,
-  memories,
-  messages,
-  projects,
-  threads,
-} from "../src/server/db/schema.js";
+import { MIGRATIONS } from "../src/server/db/migrate.js";
+import { codingAgents, connections, messages, projects, threads } from "../src/server/db/schema.js";
 import { patch, put } from "../src/server/db/write.js";
 import { seedIfEmpty } from "../src/server/seed.js";
 import { applyChanges, changesSince, head } from "../src/server/sync/changelog.js";
@@ -205,16 +200,16 @@ describe("two devices changing the same thread", () => {
   });
 
   it("does not resurrect something deleted, when the other edit is older", async () => {
-    const memory = put(a, memories, { scope: "global", title: "Old", body: "x" });
+    const thread = put(a, threads, { title: "Old" });
     await syncBoth(a, b, cursors);
 
-    patch(b, memories, memory.id, { title: "Renamed" });
-    patch(a, memories, memory.id, { deletedAt: Date.now() + 10_000 });
+    patch(b, threads, thread.id, { title: "Renamed" });
+    patch(a, threads, thread.id, { deletedAt: Date.now() + 10_000 });
 
     await syncBoth(a, b, cursors);
 
     for (const store of [a, b]) {
-      const [row] = store.select().from(memories).all();
+      const [row] = store.select().from(threads).all();
       // Deleted *and* renamed: per-column merge means both edits are real, and
       // the row being gone does not undo the rename that also happened.
       expect(row!.deletedAt).toBeTruthy();
@@ -319,6 +314,95 @@ describe("what stays on the machine that wrote it", () => {
     ]);
 
     expect(applied).toBe(0);
+  });
+});
+
+/**
+ * Memory used to be a synced table and is now a folder of files that does not
+ * travel. Two things follow, and both are about not getting stuck: a peer that
+ * has not upgraded still sends `memories` changes, and a store that has
+ * upgraded used to have a log full of them.
+ */
+describe("memory, which no longer syncs", () => {
+  const fromOldPeer = (seq: number) => ({
+    seq,
+    tbl: "memories",
+    rowId: `01OLDPEERMEMORY${seq}`,
+    at: Date.now(),
+    origin: "device-old",
+    cols: { id: `01OLDPEERMEMORY${seq}`, scope: "global", title: "From before", body: "x" },
+  });
+
+  it("ignores a memory change from a peer that still has the table", () => {
+    const before = head(b);
+
+    expect(() => applyChanges(b, [fromOldPeer(1), fromOldPeer(2)])).not.toThrow();
+    expect(applyChanges(b, [fromOldPeer(3)])).toBe(0);
+
+    // Not applied, and not relayed onward either.
+    expect(head(b)).toBe(before);
+    expect(changesSince(b, 0, 500).map((change) => change.tbl)).not.toContain("memories");
+  });
+
+  it("still moves the cursor past such changes, and applies what came with them", async () => {
+    const thread = put(a, threads, { title: "Travels" });
+    const [real] = changesSince(a, 0, 500);
+
+    // An old peer's batch: memory changes on either side of one this version understands.
+    const batch = [fromOldPeer(41), { ...real!, seq: 42 }, fromOldPeer(43)];
+    const pulls: number[] = [];
+    const oldPeer: Transport = {
+      label: "old peer",
+      deviceId: "device-old",
+      push: async () => ({ ack: 0 }),
+      pull: async (since) => {
+        pulls.push(since);
+        return { changes: batch.filter((c) => c.seq > since), seq: 43, clock: Date.now() };
+      },
+    };
+
+    const first = await exchange(b, oldPeer, fresh());
+
+    expect(first.pulled).toBe(1);
+    expect(first.cursor.pulledThrough).toBe(43);
+    expect(b.select().from(threads).all()[0]?.id).toBe(thread.id);
+
+    // The next exchange asks from past them rather than fetching them again forever.
+    const second = await exchange(b, oldPeer, first.cursor);
+    expect(pulls).toEqual([0, 43]);
+    expect(second.pulled).toBe(0);
+    expect(second.cursor.pulledThrough).toBe(43);
+  });
+
+  it("does not stall a push behind the memory entries an upgraded store used to have", async () => {
+    // A store from the last release, with more memory changes in its log than
+    // one batch holds. Left in place they would be skipped as an unknown
+    // table, the batch would come back empty, and the push would stop there
+    // on every sync from then on.
+    const step = MIGRATIONS.findIndex((sql) => sql.includes("DROP TABLE IF EXISTS memories"));
+    const file = join(process.env.MODELDOCK_HOME!, `old-${Math.random().toString(36).slice(2)}.db`);
+
+    const old = new Database(file);
+    for (let n = 0; n < step; n++) old.exec(MIGRATIONS[n]!);
+    old.pragma(`user_version = ${step}`);
+    const log = old.prepare(
+      "INSERT INTO changelog (tbl, row_id, at, origin, cols) VALUES ('memories', ?, ?, 'device-a', '[\"title\"]')",
+    );
+    old.transaction(() => {
+      for (let n = 0; n < 620; n++) log.run(`01MEMORY${n}`, 1000 + n);
+    })();
+    old.close();
+
+    const upgraded = createDb(file);
+    const thread = put(upgraded, threads, { title: "Written after the upgrade" });
+
+    const result = await exchange(upgraded, loopback(b, "device-b"), fresh());
+
+    expect(result.pushed).toBe(1);
+    expect(b.select().from(threads).all()[0]?.id).toBe(thread.id);
+    // New entries are numbered after the removed ones, so a peer's existing
+    // cursor into this store's log is still behind anything new.
+    expect(result.cursor.pushedThrough).toBeGreaterThan(620);
   });
 });
 

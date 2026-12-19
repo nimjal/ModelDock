@@ -19,6 +19,7 @@ import { Hono } from "hono";
 import { resolveApiKey } from "../providers/registry.js";
 import { ScriptLanguageModel } from "../scripts/language.js";
 import { inspectScript } from "../scripts/runtime.js";
+import { guardedDownload } from "../net/download.js";
 
 export const scriptRoutes = new Hono();
 
@@ -89,6 +90,7 @@ scriptRoutes.post("/scripts/try", async (c) => {
       prompt: draft.prompt?.trim() || "Say hello in five words.",
       // A failure should come back as it happened, not after two retries.
       maxRetries: 0,
+      experimental_download: guardedDownload,
       abortSignal: AbortSignal.timeout(TRY_TIMEOUT_MS),
       // Reported in the response below rather than logged to the terminal.
       onError: () => undefined,

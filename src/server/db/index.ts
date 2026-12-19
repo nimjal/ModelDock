@@ -7,17 +7,13 @@
  * separate setup step.
  */
 
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
-// Held at 12.x deliberately. The 13.x line's `linux-x64` prebuild segfaults the
-// moment a database is opened — `new Database(":memory:")` alone is enough —
-// which on CI takes down every test worker that touches the store. Worth
-// re-checking when 13 next publishes, but not worth an unprompted bump.
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 
-import { databasePath } from "../config.js";
+import { databasePath, ensureHome } from "../config.js";
 import { runMigrations } from "./migrate.js";
 import * as schema from "./schema.js";
 
@@ -37,9 +33,16 @@ let handle: Db | null = null;
 const open = new Set<Database.Database>();
 
 export function createDb(file: string = databasePath()): ReturnType<typeof drizzle<typeof schema>> {
-  if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
+  if (file !== ":memory:") {
+    if (file === databasePath()) ensureHome();
+    else mkdirSync(dirname(file), { recursive: true });
+  }
 
   const sqlite = new Database(file);
+  // Every conversation is in this file. SQLite gives the `-wal` and `-shm`
+  // files beside it the database's own permissions, so setting them here,
+  // before WAL is switched on, covers all three.
+  if (file !== ":memory:") private_(file);
   // WAL keeps the UI responsive while a turn is being written, and the two
   // pragmas below are the usual pair that make SQLite behave under concurrent
   // readers without risking corruption.
@@ -51,6 +54,17 @@ export function createDb(file: string = databasePath()): ReturnType<typeof drizz
   runMigrations(sqlite);
   open.add(sqlite);
   return db;
+}
+
+/** Readable by this account only. Best-effort, and a no-op on Windows. */
+function private_(file: string): void {
+  for (const path of [file, `${file}-wal`, `${file}-shm`]) {
+    try {
+      chmodSync(path, 0o600);
+    } catch {
+      /* not there yet, or not ours to change */
+    }
+  }
 }
 
 export function db(): Db {

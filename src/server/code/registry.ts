@@ -246,7 +246,7 @@ export async function detectAgents(db: Db): Promise<CodingAgent[]> {
   return listAgents(db);
 }
 
-export async function listAgents(db: Db): Promise<CodingAgent[]> {
+async function listAgents(db: Db): Promise<CodingAgent[]> {
   return db.select().from(codingAgents).where(isNull(codingAgents.deletedAt)).all();
 }
 

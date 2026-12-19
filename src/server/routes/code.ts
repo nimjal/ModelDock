@@ -43,6 +43,7 @@ import {
 } from "../db/schema.js";
 import { patch, patchWhere, put, stamp } from "../db/write.js";
 import { HttpError } from "../errors.js";
+import { credentialProblem } from "../keys.js";
 import { projectRoot } from "../files/boundary.js";
 import { loadSkillIndex, renderSkillIndex } from "../skills/scan.js";
 
@@ -60,7 +61,7 @@ const ADAPTERS: Record<string, CodingAgentAdapter> = {
  * Drained by the CLI's signal handlers before the HTTP server closes —
  * otherwise Ctrl-C leaves an agent child running against someone's checkout.
  */
-export const activeRuns = new Map<string, () => void>();
+const activeRuns = new Map<string, () => void>();
 
 export function stopAllRuns(): void {
   for (const stop of activeRuns.values()) stop();
@@ -92,6 +93,60 @@ async function pendingApproval(threadId: string) {
     return parts.some(
       (part) => part.state === "approval-requested" || part.state === "approval-responded",
     );
+  });
+}
+
+interface StoredPart {
+  state?: string;
+  input?: unknown;
+  approval?: { id?: string; approved?: boolean; reason?: string };
+}
+
+/**
+ * The stored message, with the browser's decisions applied and nothing else.
+ *
+ * A resume arrives as the whole assistant message, and it used to replace the
+ * stored one outright — so whatever the request said the model had written
+ * became the record. The record is this server's: it watched the model produce
+ * it. All a resume has to contribute is which pending calls were approved, so
+ * that is all that is taken from it.
+ *
+ * The answered call's `input` is the one exception, and deliberately so. It is
+ * carried through so that a request which changes it still reaches the
+ * signature check in the AI SDK, which refuses the call — the second lock stays
+ * a lock that is exercised, rather than one this function makes unreachable.
+ */
+function withDecisions(stored: StoredPart[], incoming: unknown): StoredPart[] {
+  const answers = new Map<string, StoredPart>();
+  for (const part of (Array.isArray(incoming) ? incoming : []) as (StoredPart | null)[]) {
+    const id = part?.approval?.id;
+    if (
+      part?.state === "approval-responded" &&
+      typeof id === "string" &&
+      typeof part.approval?.approved === "boolean"
+    ) {
+      answers.set(id, part);
+    }
+  }
+
+  return stored.map((part) => {
+    const answer =
+      part.state === "approval-requested" && part.approval?.id
+        ? answers.get(part.approval.id)
+        : undefined;
+    if (!answer) return part;
+
+    const reason = answer.approval?.reason;
+    return {
+      ...part,
+      state: "approval-responded",
+      input: answer.input,
+      approval: {
+        ...part.approval,
+        approved: answer.approval?.approved,
+        ...(typeof reason === "string" ? { reason: reason.slice(0, 2000) } : {}),
+      },
+    };
   });
 }
 
@@ -167,6 +222,35 @@ codeRoutes.post("/agents/detect", async (c) => {
   return c.json({ agents: await presentAll(rows) });
 });
 
+/**
+ * An agent's extra arguments: a short list of strings, or nothing.
+ *
+ * They are stored as JSON and later become argv, so what is stored has to be
+ * what argv can hold. A body that sent an object or a number here used to be
+ * saved as-is and fail somewhere inside `spawn`.
+ */
+function checkArgs(input: unknown): string[] | null {
+  if (input === null || input === undefined) return null;
+  if (
+    !Array.isArray(input) ||
+    input.length > 64 ||
+    input.some((value) => typeof value !== "string" || value.length > 4096 || value.includes("\0"))
+  ) {
+    throw new HttpError(400, "Arguments have to be a list of strings.");
+  }
+  return input as string[];
+}
+
+/** The name of the variable holding an agent's token: null, or a name that is a key. */
+function checkTokenName(input: string | null | undefined): string | null {
+  const name = input?.trim();
+  if (!name) return null;
+
+  const problem = credentialProblem(name);
+  if (problem) throw new HttpError(400, problem);
+  return name;
+}
+
 codeRoutes.post("/agents", async (c) => {
   const body = await c.req.json<{
     name?: string;
@@ -183,14 +267,17 @@ codeRoutes.post("/agents", async (c) => {
     throw new HttpError(400, `Unknown agent kind ${body.kind ?? "(none)"}.`);
   }
 
+  const args = checkArgs(body.args);
+  const authTokenEnv = checkTokenName(body.authTokenEnv);
+
   try {
     const row = put(db(), codingAgents, {
       name,
       kind: body.kind as CodingAgent["kind"],
       command: body.command?.trim() || null,
-      args: body.args ?? null,
+      args,
       baseUrl: body.baseUrl?.trim() || null,
-      authTokenEnv: body.authTokenEnv?.trim() || null,
+      authTokenEnv,
       detected: false,
     });
 
@@ -216,9 +303,9 @@ codeRoutes.patch("/agents/:id", async (c) => {
   const changes: Record<string, unknown> = {};
   if (body.name !== undefined) changes.name = body.name.trim();
   if (body.command !== undefined) changes.command = body.command?.trim() || null;
-  if (body.args !== undefined) changes.args = body.args;
+  if (body.args !== undefined) changes.args = checkArgs(body.args);
   if (body.baseUrl !== undefined) changes.baseUrl = body.baseUrl?.trim() || null;
-  if (body.authTokenEnv !== undefined) changes.authTokenEnv = body.authTokenEnv?.trim() || null;
+  if (body.authTokenEnv !== undefined) changes.authTokenEnv = checkTokenName(body.authTokenEnv);
   // A hand-edited row stops being managed by detection.
   if (body.command !== undefined || body.baseUrl !== undefined) changes.detected = false;
 
@@ -281,7 +368,9 @@ codeRoutes.post("/code", async (c) => {
   if (resuming) {
     const pending = await pendingApproval(threadId);
     if (!pending) throw new HttpError(400, "Nothing here is waiting on an approval.");
-    patch(database, messages, pending.id, { parts: incoming.parts as unknown[] });
+    patch(database, messages, pending.id, {
+      parts: withDecisions(pending.parts as StoredPart[], incoming.parts),
+    });
   } else {
     // Persisted before the agent is touched, exactly as in chat: if the engine
     // is misconfigured, what the person typed is still there. The id is this
@@ -379,6 +468,7 @@ codeRoutes.post("/code", async (c) => {
           result = await adapter.run(
             {
               agent,
+              threadId,
               root,
               prompt,
               // The user message was inserted above, so this history already

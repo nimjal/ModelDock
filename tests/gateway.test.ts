@@ -18,7 +18,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { createApp } from "../src/server/app.js";
+import { createApp } from "./helpers.js";
 import { createDb, db } from "../src/server/db/index.js";
 import { connections } from "../src/server/db/schema.js";
 import { put } from "../src/server/db/write.js";
