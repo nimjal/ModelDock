@@ -39,7 +39,6 @@ import {
 } from "ai";
 
 import { db, type Db } from "../db/index.js";
-import { codingAgents, connections } from "../db/schema.js";
 import { editTools } from "../files/edit.js";
 import { shellTools } from "../files/shell.js";
 import { fileTools } from "../files/tools.js";
@@ -48,7 +47,7 @@ import { buildSystemPrompt } from "../memory/inject.js";
 import { ConnectionError, resolveModel } from "../providers/registry.js";
 import { sandboxMode } from "../sandbox/registry.js";
 import { sandboxExecutor } from "../sandbox/run.js";
-import { imageEngine, workspaceRow } from "../workspace.js";
+import { imageEngine } from "../workspace.js";
 import { AgentError, type CodingAgentAdapter, type RunContext, type RunResult } from "./adapter.js";
 import { approvalFor, approvalSecret } from "./approval.js";
 import { secretNames } from "./env.js";

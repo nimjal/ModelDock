@@ -101,7 +101,7 @@
     "vitest": "^5.0.1"
   },
   "allowScripts": {
-    "better-sqlite3@13.1.1": true,
+    "better-sqlite3": false,
     "esbuild": false
   },
   "overrides": {
