@@ -62,7 +62,17 @@ jobs:
 
       # `npm ci` needs the lockfile to be in step with package.json, which is
       # also worth failing on.
-      - run: npm ci
+      #
+      # No dependency install scripts run. better-sqlite3 13 ships prebuilt
+      # N-API binaries for every platform here and says `gypfile: false`, but
+      # the lockfile does not record that flag, so `npm ci` still invents a
+      # `node-gyp rebuild` for it. That rebuild compiles nothing (binding.gyp
+      # finds the prebuild) yet still has to locate a C++ toolchain, and the
+      # node-gyp bundled with Node 22's npm 10 cannot recognise Visual Studio
+      # 2026 on windows-latest, so the Windows · Node 22 cell died in install.
+      # esbuild's script is already refused in `allowScripts` and fsevents is
+      # macOS-only, so nothing else is lost.
+      - run: npm ci --ignore-scripts
 
       - run: npm run lint
 

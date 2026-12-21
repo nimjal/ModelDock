@@ -76,7 +76,7 @@
   "devDependencies": {
     "@ai-sdk/provider": "^4.0.38",
     "@ai-sdk/react": "^4.0.69",
-    "@biomejs/biome": "2.6.7",
+    "@biomejs/biome": "2.6.11",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.3.0",
     "@fontsource-variable/newsreader": "^5.3.0",
@@ -101,7 +101,7 @@
     "vitest": "^5.0.1"
   },
   "allowScripts": {
-    "better-sqlite3@13.1.1": true,
+    "better-sqlite3": false,
     "esbuild": false
   },
   "overrides": {
